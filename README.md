@@ -1,2 +1,222 @@
 # QualiSignal
-Application Android de mesure de la qualité vocale Rainbow avec ViSQOL, de la couverture LTE et des changements de cellule sur plan.
+
+Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Cette version publique reprend Weaccess Terrain 2.6.0. Elle conserve le nom de l’application et son identifiant Android. Saisir ses propres identifiants ALE sur le téléphone.
+
+## Marche et mobilité LTE
+
+Cette version de test Android 10 ou ultérieur suit les changements de cellule pendant un parcours. Elle fonctionne sans root. Le mode **Points fixes** conserve les cartes MOS et les tests de débit de la V2.5. Le mode **Marche** enregistre des repères manuels et associe les changements de cellule à la voix au fil du trajet. Un appel peut traverser plusieurs cellules.
+
+## Premier essai sur site
+
+1. Installer l’APK sur le mobile de terrain en mise à jour de la V2.5. Exporter le dernier parcours au préalable. Pour le retour automatique du MOS montant, utiliser une station en V2.4 ou ultérieure, idéalement la même version. Conserver deux comptes Rainbow de test distincts sur le même serveur, en contact l’un avec l’autre.
+2. Sur le mobile, autoriser la localisation précise et activer la localisation du système. Choisir la SIM de données LTE privée. Pour le test radio, désactiver le Wi-Fi et vérifier l’accès affiché. Un VPN peut aussi changer le chemin des paquets. L’accès indiqué est le réseau par défaut vu par Android. Synchroniser les horloges des mobiles et du réseau.
+3. Pour la voix, connecter les deux comptes dans **Voix**. Sur la station, toucher **Démarrer → Voix → Station fixe**, saisir l’e-mail du compte terrain, choisir un code commun à six chiffres, autoriser suffisamment d’appels pour le parcours et armer. Garder les deux applications visibles, écrans allumés. Laisser activé le retour MOS sur les deux appareils pour recevoir les notes par message Rainbow.
+4. Sur le mobile, ouvrir **Plan → Marche**, importer le plan sous forme d’image puis toucher **Démarrer**. Le suivi LTE peut aussi fonctionner seul, sans plan et sans appel. Marquer le départ sur le plan avant de bouger.
+5. Pour ajouter la voix, toucher **Appels marche**, renseigner l’e-mail de la station et le code commun, accepter la capture et lancer. Les valeurs proposées sont trois appels directs Rainbow de 60 s au maximum, sonnerie comprise, avec un repos de cinq secondes minimum. Le calcul local peut prolonger la pause. La série reste limitée à deux heures et cent appels. La radio reste suivie pendant les pauses.
+6. Toucher sa position réelle toutes les 5 à 10 s si possible, aux changements de direction, aux portes et au point d’arrivée. Un appui place un repère même en communication. Le zoom à deux doigts facilite le placement. Pour la recette, refaire le trajet en sens inverse et comparer les transitions sur les deux passages. Respecter les consignes de déplacement du site.
+7. Consulter **Chronologie**, **Matrice**, **Voisines fortes** et **Notes par appel**. **Arrêter la série** coupe la voix et permet de continuer le parcours radio. **Arrêter** termine la mesure et génère le PDF. Attendre la fin des calculs et des retours avant d’exporter dans **Journal**. En cas de retour manquant, importer le ZIP de la station. Exporter avant de changer de mode, de plan ou de session. Le ZIP contient de l’audio et des informations réseau sensibles.
+
+## Interpréter le rapport
+
+- Les ronds numérotés indiquent les appuis. Les carrés T1, T2… correspondent aux transitions, en bleu par défaut, orange pour un retour rapide et rouge pour une interruption WebRTC proche. Le rouge est prioritaire. Les détails restent dans la chronologie même si deux carrés se superposent.
+- La position est interpolée dans le temps sur le segment entre deux repères espacés de 60 s au plus. Une transition sans encadrement reste dans les tableaux. L’estimation suppose une vitesse constante sur chaque segment.
+- Le premier relevé daté de la nouvelle cellule donne l’heure de détection. La comparaison utilise l’ECI quand il est présent des deux côtés, sinon la paire EARFCN et PCI. Une rupture de suivi, une mesure trop ancienne, un changement de SIM de données ou de PLMN réinitialise la comparaison. Les relevés âgés de plus de cinq secondes sont écartés. Le modem détermine la cadence et les voisines disponibles.
+- La matrice distingue A → B et B → A. La colonne en appel exige que les deux relevés appartiennent à la même communication active. Une resélection hors appel est possible. Confirmer les handovers, les échecs et les durées réelles avec les traces RRC du réseau. Le temps entre deux relevés mesure la précision du suivi.
+- Les seuils de diagnostic initiaux sont fixes. Un retour A → B → A en dix secondes au plus est compté sur le retour. Une alerte signale la même meilleure voisine visible à au moins 6 dB au-dessus de la servante sur trois relevés distincts au minimum couvrant cinq secondes ou plus. Examiner le voisinage, les priorités et les fréquences avant de conclure.
+- Les écarts de compteurs WebRTC reçus sur le mobile sont rapprochés d’une transition du même appel à ±2 s. Les fenêtres peuvent partager une interruption. Le cumul de session la compte une seule fois. La proximité temporelle ne démontre aucun lien causal. Une valeur absente reste vide dans les CSV et apparaît sous forme de tiret dans le rapport.
+- Le MOS ViSQOL de chaque sens résume les phrases exploitables de l’appel appairé. Pour obtenir un MOS par emplacement, effectuer aussi une campagne en **Points fixes**. Le débit par point et le débit manuel sont suspendus en marche. Le ping continu configuré reste disponible.
+
+## Fichiers supplémentaires dans le ZIP
+
+| Fichier | Contenu |
+| --- | --- |
+| marche.csv | Coordonnées des repères, heures, ID d’appel et cellule au passage |
+| transitions.csv | Heure UTC, temps relatif, cellules et niveaux avant et après, position estimée, accès, pertes, gigue, masquage et coupures |
+| matrice.csv | Nombre de transitions par paire orientée, présence en appel, retours et interruptions proches |
+| interruptions.csv | Variations positives des compteurs d’interruptions par appel |
+| voisines_fortes.csv | Couple servante et voisine, écart et durée observée au déclenchement |
+| appels_marche.csv | État, durée, transitions et MOS ViSQOL par appel appairé |
+
+La classe Walk contient la détection et les seuils, WalkUi les commandes et WalkReport la cartographie et les pages PDF. Les tests de mobilité et le plan de démonstration utilisent des données fictives. Avant toute recette, confronter un parcours témoin à des traces réseau et à une écoute réelle sur les deux terminaux.
+
+## Fonctions réseau et voix en points fixes
+
+
+Cette version ajoute les tests réseau sur le mobile. Android 10 ou plus récent, sans root. La V2.4 de la station conserve le même protocole de retour MOS. Les additions réseau se trouvent dans Bench, BenchLog et PerfClient. Le client Java implémente le protocole iPerf3 en flux unique. Le serveur est à fournir sur une machine du réseau de test.
+
+## Préparer le serveur iPerf3
+
+Utiliser un serveur dédié accessible en IPv4 depuis le réseau à qualifier. Pour une mesure du chemin LTE privé, privilégier un serveur câblé du côté du réseau de données de l’EPC. Restreindre l’accès au réseau des terminaux de test. L’adresse de la station Rainbow n’est pas automatiquement celle du serveur de débit. Sur Debian ou Ubuntu avec iPerf3 installé, démarrer le service s’il ne tourne pas déjà.
+
+```bash
+iperf3 -s -p 5201
+```
+
+Autoriser le port choisi en TCP et UDP. Prévoir un seul test simultané par instance de serveur. Le client ne prend en charge ni iPerf2 ni l’authentification iPerf3. Utiliser uniquement des destinations autorisées. Le protocole est testé localement avec les serveurs iPerf3 3.18 et 3.19.1. La documentation du serveur se trouve sur https://software.es.net/iperf/invoking.html.
+
+## Première mesure
+
+1. Sur le mobile, désactiver le Wi-Fi si le test doit emprunter la SIM LTE privée. La V2.5 utilise le routage par défaut du système. Vérifier l’accès indiqué et la cellule. La présence d’une cellule LTE n’exclut pas un acheminement par Wi-Fi ou VPN.
+2. Avant de démarrer la session, ouvrir **Réseau → Configurer**. Renseigner l’adresse IPv4 ou le nom DNS du serveur, son port, puis sélectionner TCP et UDP. Commencer par 5 s par sens et 1 000 kbit/s en UDP. Les tests de capacité TCP utilisent le débit disponible et peuvent consommer beaucoup de données.
+3. Facultatif, saisir jusqu’à trois cibles ICMP séparées par une virgule. Pour un ping seul, décocher TCP et UDP. Le ping est indépendant du service iPerf3. La cible doit répondre aux requêtes ICMP. L’application interroge chaque destination environ une fois par seconde en session au premier plan. Si une requête est en cours, la suivante attend. Les valeurs sont mémorisées dans les paramètres. Réactiver les tests à chaque redémarrage de l’application.
+4. Pour une mesure sans plan ni Rainbow, valider avec **Activer**, puis choisir **Lancer ici**. Le bouton **Annuler** interrompt le test en cours. **Arrêter** termine la session, y compris les pings.
+5. Pour une recette sur plan, cocher **Tester chaque point du plan** au moment de configurer le réseau. Dans **Plan**, importer le plan et démarrer. Un toucher pose un repère et lance les tests réseau. Pour combiner voix et données, armer au préalable la station puis **Appels sur plan** sur le mobile. Quand le mode voix est désarmé, les tests de données restent actifs.
+6. Rester au même point jusqu’à la fin des tests. La limite de 60 s s’applique à l’appel, sonnerie comprise. Le débit suit le raccrochage et la fin du calcul local. Le ping peut se poursuivre pendant l’appel. Par défaut, les quatre mesures de débit occupent 20 s plus les transitions et connexions. Garder l’écran actif. Le passage en arrière-plan interrompt les tests du point.
+7. Attendre la confirmation du MOS montant, puis **Arrêter → Journal → Exporter la session ZIP**. Le rapport PDF est également disponible séparément. Utiliser **Désactiver** dans Réseau après l’arrêt pour revenir aux seuls relevés radio et voix.
+
+## Résultats réseau
+
+- **PDF** contient la synthèse ICMP par cible et des fiches de quatre essais par page. La fiche de point affiche la première cible ICMP ou un diagnostic d’erreur. Les autres cibles sont détaillées dans les fichiers du ZIP.
+- **reseau.csv** contient une ligne par test et par cible, le repère, les coordonnées du plan, l’identifiant commun à l’appel, le contexte radio, l’heure UTC, le débit de réception en Mbit/s, la gigue en ms et les pertes en pourcentage. Le PCI dans la fiche réseau est observé au début du point. Chaque ligne de débit conserve aussi les données radio disponibles au début de la phase. Une mesure libre porte la mention Libre.
+- **ping.csv** conserve les mesures ICMP et leur phase pour distinguer repos, voix et charge. Une cible injoignable avec expiration est comptée en perte. Un refus d’accès à la commande ping, un échec DNS ou une réponse illisible sont classés indisponibles. L’absence de mesures valides ne vaut jamais 0 ms. Le P95 correspond au rang supérieur des temps de réponse reçus.
+- **CSV de session** complète la chronologie de la V2.4 avec RSSI, CQI et Timing Advance bruts, lorsque le téléphone les publie. Le RSSI est exprimé en dBm. Le Timing Advance reste un indice radio. Ne pas l’interpréter comme une distance précise en intérieur.
+- Le test de débit utilise un flux dans chaque phase sélectionnée, dans l’ordre TCP descendant, TCP montant, UDP descendant, UDP montant. La charge UDP est configurable entre 64 et 20 000 kbit/s avec des datagrammes de 1 200 octets. La gigue UDP repose sur les variations du temps de transit des paquets reçus. La perte est estimée à partir des numéros de séquence observés au récepteur. Les datagrammes perdus en fin de fenêtre peuvent être sous-estimés. Cette gigue est distincte de la gigue RTP de Rainbow.
+- Les tests automatisés utilisent des données synthétiques, notamment pour le ping et les cartes. L’interopérabilité iPerf3 a été vérifiée sur boucle locale Linux. Avant la recette, réaliser un essai témoin avec le téléphone, les comptes Rainbow et les serveurs retenus. Les performances peuvent dépendre du téléphone, du routage, du serveur et de la charge des autres utilisateurs.
+
+## Fonctions voix reprises de la V2.4
+
+
+Utiliser deux comptes distincts sur le même serveur avec les appels et la messagerie directe autorisés.
+
+## Vérification en un appel
+
+1. Sur la station, ouvrir **Voix → Connexion**, se connecter puis lancer **Démarrer → Station fixe**. Indiquer l’e-mail du compte mobile, un code temporaire commun de six chiffres et une limite de 60 s. Laisser **Retour automatique du MOS ↑ via Rainbow** activé et autoriser la capture. Armer la station et la laisser visible.
+2. Sur le mobile connecté à l’autre compte, ouvrir **Plan**, importer le JPG ou le PNG puis toucher **Démarrer → Appels sur plan**. Indiquer le compte de la station et le même code. Activer le retour automatique sur ce téléphone aussi. Armer puis toucher un point du plan. Garder les applications au premier plan.
+3. Après raccrochage, attendre le calcul local de chaque côté. Le mobile doit afficher **Rainbow · MOS ↑** et la station **Réception du MOS ↑ confirmée**. Le détail du point indique le nombre de phrases et l’origine de la note. Une confirmation atteste la réception du message même lorsque la station n’a pu noter aucune phrase.
+4. Essayer les boutons **MOS ↓**, **MOS ↑**, **Min** et **RSRP**. Les trois cartes MOS figurent aussi au début du PDF d’un parcours qui comprend au moins un appel sur plan. Vérifier les résultats avant export.
+5. Pour une campagne, prévoir suffisamment d’appels côté station. En mode Terrain automatique sans plan, les notes montantes reçues sont enregistrées dans l’historique et dans visqol.csv. Les appels simples et les appels PBX restent hors de ce mécanisme.
+
+## Messagerie et gestion des retours
+
+À la fin de chaque appel appairé, la station envoie par la conversation privée du SDK Rainbow un message WT24 qui contient l’identifiant d’essai, trois notes ou marqueurs d’absence et un code d’intégrité. Le mobile acquitte le retour après enregistrement. Ces messages et les éventuelles répétitions restent visibles dans la conversation des deux comptes, selon la politique du serveur. Le plan, les coordonnées, le son enregistré, le code d’appairage en clair et les identifiants de connexion ne sont pas joints à ces messages. Le code à six chiffres sert à relier les deux postes et ne remplace pas l’authentification Rainbow.
+
+Le mobile vérifie l’identité du contact autorisé, la conversation directe, l’essai en cours ou récent et le code d’intégrité. Un doublon ne crée pas de deuxième mesure. La station tente jusqu’à trois envois, avec des intervalles de 15 puis 30 secondes si elle est en ligne et que la confirmation manque. La fenêtre de retour est de trois minutes après l’appel, dans la session chargée. Les transmissions cessent à la fermeture de l’application, au changement de session ou à la déconnexion volontaire. Le mobile accepte un résultat tardif après l’arrêt du parcours et régénère alors le PDF interne et les tableaux. Exporter à nouveau tout fichier copié avant cette mise à jour.
+
+Pour comparer les deux sens, le mobile calcule la médiane des phrases exploitables dans chaque direction. **Min** retient la plus faible de ces deux médianes. Un point sans mesure dans l’un des sens reste gris sur Min. Une note absente ne vaut jamais zéro. Un point partiel peut avoir une note même si une seule phrase est exploitable. Consulter le détail du point avant de conclure.
+
+En cas d’absence du retour, contrôler les deux comptes, le réseau, la compatibilité avec la messagerie privée, le nombre de phrases mesurées et le maintien de la session sur les deux appareils. Le ZIP de la station permet de compléter les données sans attendre une nouvelle tentative. Pour travailler exclusivement par ZIP, désactiver le retour sur les deux appareils avant d’armer.
+
+
+## Lancer un test à chaque emplacement
+
+1. Sur la station, ouvrir **Voix → Connexion**. Démarrer la mesure et armer **Station fixe** avec le compte du mobile et le code à six chiffres. Choisir un nombre d’appels au moins égal au nombre de points prévus et une durée maximale de 60 secondes. Laisser l’application visible et le téléphone alimenté. L’armement expire après deux heures.
+2. Sur le mobile, autoriser Téléphone, Micro et Position précise et activer la localisation du système pour les relevés LTE. Choisir la SIM privée pour les données. Vérifier la route indiquée dans Radio et désactiver le Wi-Fi si la recette porte sur le réseau LTE. Se connecter dans Voix au même serveur Rainbow avec l’autre compte. Nommer le parcours dans Radio.
+3. Dans **Plan**, importer le JPG ou le PNG du bâtiment et appuyer sur **Démarrer**. Un plan correspond à une session. Un toucher avant l’armement ne pose qu’un repère radio.
+4. Appuyer sur **Appels sur plan**. Indiquer l’e-mail de la station et le même code. Régler la limite de durée entre 30 et 60 secondes et le nombre maximal de points, autoriser la capture puis appuyer sur **Armer**. Le téléphone attend le premier toucher. Il n’y a aucun lancement automatique entre deux points.
+5. Se placer physiquement à l’endroit à qualifier. Pincer pour agrandir et faire glisser le plan agrandi pour le déplacer. **Un toucher bref sur le plan lance un appel** et attribue le numéro du point. Rester immobile jusqu’au raccrochage. Le plafond demandé de 60 secondes inclut la sonnerie. La libération est demandée 2 secondes avant le plafond. Sans réponse, la tentative s’arrête vers 16 secondes.
+6. Attendre la fin du calcul local et des 5 secondes de repos entre essais. Les touchers supplémentaires pendant l’appel et le calcul ne lancent aucun test. Le résultat apparaît sous la carte. Basculer entre MOS et RSRP et consulter **Détail des points**. Deux mesures au même emplacement portent des numéros différents et peuvent se superposer. Elles restent séparées dans le tableau et les exports.
+7. Terminer avec **Arrêter** après le dernier appel. Si un calcul est encore en cours, la clôture du parcours attend son résultat. Un passage en arrière-plan désarme les appels. Rester sur la même session pour réarmer. Pour changer de bâtiment ou d’étage, terminer et exporter le parcours précédent.
+
+## Import de secours du sens montant
+
+Le MOS descendant est disponible directement sur le mobile. Chaque station mesure la réception dans l’autre sens. Après arrêt sur les deux appareils, exporter **Journal → Exporter la session ZIP** sur la station. Transférer ce ZIP de façon sécurisée vers le mobile. Dans **Journal → Importer le ZIP de la station**, choisir l’archive avant de démarrer une autre session, de remplacer le plan ou de quitter l’application. L’association concerne le dernier parcours encore chargé. Le mobile lit les notes montantes du fichier visqol.csv dont l’identifiant d’appel correspond exactement à un point. Il ne recopie pas les WAV de la station. Attendre la régénération du PDF puis exporter depuis le mobile. Le secours ne remplace une mesure existante que si le ZIP fournit davantage de phrases exploitables.
+
+## Rapport et exports depuis le mobile
+
+- **Exporter PDF** produit les cartes MOS descendant, montant et minimum, un tableau par groupe de huit appels et des fiches de quatre points par page, suivis du bilan général, du journal et de la carte du RSRP. Un numéro identifie chaque position. Les repères radio manuels ne font pas partie des appels. Les couleurs du MOS sont indicatives. Vert à partir de 4, orange à partir de 3,5 et rouge en dessous. Un repère gris indique une note absente ou un simple point radio. Ces seuils restent à convenir avec le client.
+- **Exporter la session ZIP** ajoute au PDF les fichiers points.csv et cellules.csv pour les sessions comportant des tests sur le plan. Le premier réunit positions en pourcentage, identifiants, temps, états, notes par phrase et par sens, MOS minimum, origine du retour montant, MOS ALE, accès, cellule principale, niveaux, succession des PCI et nombre de voisines. Le second fournit une ligne par point et cellule observée avec les niveaux disponibles. Le ZIP contient également les enregistrements locaux. Le traiter comme un document sensible.
+- **Exporter CSV** seul conserve la chronologie brute. Les lignes MES d’un essai sur plan reprennent ses coordonnées. Les colonnes X et Y sont mesurées depuis le coin supérieur gauche de l’image, quelle que soit la position du zoom dans l’interface.
+
+## Lecture des niveaux radio
+
+Les observations s’étendent du lancement au raccrochage, sonnerie comprise. Un relevé n’est compté qu’une fois par horodatage et par cellule. Les observations antérieures au point ou vieilles de plus de cinq secondes sont écartées. Si aucune mesure servante exploitable n’est publiée pendant l’appel, la valeur récente au toucher, lorsqu’elle existe, est distinguée dans les fiches et le CSV.
+
+La cellule principale est celle qui totalise le plus de relevés distincts. En cas d’égalité, la première observée est retenue. Les médianes de RSRP, RSRQ et RSSNR sont calculées séparément sur les valeurs disponibles de chaque cellule. Le RSSNR est exprimé en dB, avec conversion des dixièmes de dB pour Android 10. Les voisines LTE sont regroupées par fréquence EARFCN et PCI. Les trois plus fortes en RSRP maximal sont présentées dans le PDF avec leur RSRP médian. Le CSV les détaille toutes. Leur absence peut venir du modem ou des permissions. Un changement de PCI doit être vérifié avec les traces réseau.
+
+La carte colore les points effectivement testés, sans extrapolation entre les positions. Un score absent et un score faible ont des significations différentes. Toujours examiner le nombre de phrases et les échecs. Un appel de test sur plan concerne le trajet Rainbow direct. Le trajet PBX reste dans Appel simple.
+
+
+## Calcul ViSQOL sur Android
+
+Chaque appareil calcule le MOS-LQO à partir du son qu’il reçoit, avec le modèle embarqué. Aucun serveur de calcul ni poste Linux n’est nécessaire. Une connexion Rainbow reste nécessaire pour passer l’appel.
+
+## Vérifier le téléphone sans compte Rainbow
+
+Ouvrir **Voix**, descendre jusqu’à **ViSQOL / MOS-LQO local** puis toucher **Autotest**. L’app compare la référence avec elle-même puis avec la même phrase où une seconde est remplacée par du silence. Les résultats attendus sont proches de 4,51 et 3,24. Une tolérance absolue de 0,04 par résultat est admise pour ce contrôle logiciel. La durée affichée concerne le calcul de ces deux extraits. Cet autotest ne passe aucun appel et ne mesure aucune liaison radio.
+
+## Lire les résultats
+
+- **Terrain** évalue le sens descendant, de la station au mobile.
+- **Station fixe** évalue le sens montant, du mobile à la station.
+- Après raccrochage, laisser l’application ouverte jusqu’au résultat. Le calcul se fait en tâche de fond sur le téléphone. Si besoin, le départ de l’appel suivant est retardé pour laisser le temps au mobile de terminer le calcul. La durée maximale demandée pour l’appel reste de 60 secondes, sonnerie comprise.
+- Le bloc ViSQOL présente la médiane des extraits exploitables et jusqu’à trois notes par appel. Une phrase manquante ou trop courte apparaît avec un tiret. Vérifier le nombre de phrases et le journal des appels avant de conclure. Une médiane élevée peut masquer une coupure importante sur un seul passage.
+- **Voix → Historique** ou **Journal → Notes par session** permet de revoir les résultats locaux. Les notes montantes reçues par messagerie sont aussi consultables sur le mobile.
+- Le ZIP de chaque session contient un fichier supplémentaire `visqol.csv` lorsqu’un calcul a été enregistré. Il donne le sens, le numéro de phrase, son début détecté en secondes dans le WAV, le MOS-LQO et le diagnostic. Le CSV radio et le PDF d’origine conservent le MOS ALE distinct. Les mesures d’une ancienne session 2.0 ne sont pas recalculées automatiquement.
+- Le calcul local concerne les sessions appairées directes. Les appels simples et la route PBX conservent leurs indicateurs ALE et réseau, sans score ViSQOL.
+
+## Préparer deux postes
+
+1. Exporter les mesures importantes avant la mise à jour. La signature est identique à celle de la version 2.1. Autoriser Téléphone, Micro et Position précise pour le relevé LTE, ainsi que les appareils à proximité si besoin.
+2. Préparer deux comptes de test distincts sur le même serveur, ajoutés aux contacts synchronisés l’un de l’autre. Fermer les autres clients de ces comptes pour éviter une réponse concurrente. Renouveler tout secret déjà communiqué. Ne pas utiliser de comptes personnels.
+3. Sur chacun, choisir **Voix → Sandbox → Connexion**. Saisir l’App ID de votre application Sandbox. Saisir le secret de l’application, l’e-mail du compte et son mot de passe. La case de mémorisation est cochée. Les quatre valeurs sont enregistrées à la validation, même si le serveur refuse ensuite les accès. Corriger les champs et valider à nouveau si nécessaire.
+4. Pour une nouvelle connexion, choisir le même serveur puis Connexion. Valider les champs préremplis. Utiliser **Code MFA** seulement si Rainbow le demande. Pas de SSO. La déconnexion conserve les champs. **Oublier les accès** efface le profil choisi sans fermer la session. Pour céder un appareil, se déconnecter, effacer les deux profils et supprimer les données de l’application après export.
+5. Le coffre de l’application chiffre les données par AES-256-GCM, avec une clé Android Keystore différente pour chaque serveur, dans le stockage privé hors sauvegarde. Le SDK ALE gère ses propres données de session. Les codes MFA et les codes d’essai ne font pas partie du coffre. Un utilisateur ayant accès au téléphone déverrouillé peut réutiliser les identifiants. Verrouiller le téléphone en dehors des campagnes.
+
+## Appel témoin avant déplacement
+
+1. Sur la station, privilégier Ethernet ou un Wi-Fi stable indépendant du réseau LTE à tester. Brancher le chargeur. Sur le mobile, sélectionner la SIM privée pour les données et désactiver le Wi-Fi. Vérifier la route, le PLMN, l’EARFCN et le PCI dans Radio. Synchroniser les horloges.
+2. Appuyer sur **Démarrer** sur les deux appareils. Sur la station, ouvrir **Voix → Station fixe**, saisir l’e-mail du mobile et un code temporaire de six chiffres. Choisir 1 appel et 60 s, accepter la capture de test et appuyer sur **Armer**.
+3. Sur le mobile, ouvrir **Voix → Terrain**, saisir l’e-mail de la station et le même code. Choisir 1 appel et 60 s, accepter la capture et appuyer sur **Lancer**. Chaque essai porte un identifiant. La station vérifie l’identité du contact autorisé et le marqueur associé au code. Changer de code à chaque série.
+4. Contrôler que la station décroche seule, que les deux appareils affichent le pilote reçu puis le WAV local. Laisser l’application visible. La mise en arrière-plan désarme la série. Ne pas prendre de deuxième appel. **Arrêter la série** interrompt la campagne.
+5. Vérifier la fin effective sur les deux écrans. La limite saisie inclut la sonnerie. La demande de raccrochage part à 58 s pour un choix de 60 s. Une absence de réponse entraîne une demande d’arrêt vers 16 s. La station a son propre temporisateur local. La libération réelle dépend également du téléphone, du réseau et du serveur. Pour une contrainte à garantir côté PBX, prévoir aussi une temporisation réseau sur le poste de test.
+6. Sur les deux postes, attendre la note locale et la fin d’écriture du WAV, arrêter la mesure, puis choisir **Journal → Exporter la session ZIP · audio inclus**. Choisir la bonne session, la plus récente en haut. Pour une analyse Linux facultative, copier les deux ZIP sur le PC en les distinguant, par exemple terrain.zip et station.zip. Les conserver dans un espace protégé. Les ZIP ne sont pas chiffrés.
+7. Si l’essai témoin est concluant, réarmer les deux côtés pour le même nombre d’essais, de 1 à 100. Prévoir 10 s de repos entre essais sur le terrain. Chaque limite est comprise entre 30 et 60 s. L’armement expire après 2 h. Les essais courts livrent moins de phrases. Un appel de 60 s ne contient pas forcément les six extraits complets.
+
+## Analyse combinée facultative sous Linux ou WSL2
+
+Utiliser l’archive Linux livrée séparément avec la V2 pour obtenir un rapport commun aux deux téléphones. Environnement testé sur Linux x86-64 avec Python 3.12. Extraire cette archive dans le dossier utilisateur Linux. Placer les deux exports dans ce dossier. Sur Ubuntu 24.04, installer au besoin les prérequis.
+
+```bash
+sudo apt update
+sudo apt install python3-venv python3-dev build-essential libsndfile1
+bash lancer.sh terrain.zip station.zip -o resultats
+```
+
+Le premier lancement installe les dépendances Python depuis PyPI dans un environnement local et exécute un autotest. Il nécessite Internet. On peut préparer le PC à l’avance avec `bash lancer.sh` sans arguments. L’analyse ensuite est locale. Ouvrir `resultats/rapport.html` dans le navigateur, éventuellement imprimer en PDF paysage. Le fichier `resultats/mesures.csv` est au format UTF-8 séparé par des points-virgules. Choisir un dossier de sortie distinct par campagne. Pour rejouer l’autotest, utiliser `.venv/bin/python autotest.py`.
+
+## Interpréter le rapport Linux facultatif
+
+- **desc** désigne la parole émise par la station, enregistrée au mobile. **mont** désigne la parole émise par le mobile, enregistrée à la station. Les deux ZIP sont rapprochés par l’identifiant d’appel. Un seul ZIP permet déjà d’étudier la réception locale.
+- Une séquence de quatre tonalités distincte selon le rôle précède les phrases. Les fichiers de référence WAV correspondent aux PCM inclus dans l’APK, générés en français par eSpeak NG. Ils sont indispensables à l’analyse. Les phrases commencent vers 4, 22 et 40 s en descente, 13, 31 et 49 s en montée. Le temps est relatif à l’activation audio locale.
+- Le programme cherche la phrase par corrélation dans une marge de 1,8 s, puis sur l’enveloppe si nécessaire. Il utilise le port Python communautaire [visqol-python](https://pypi.org/project/visqol-python/) 3.8.0, mode parole mono 16 kHz avec modèle lattice. [Projet ViSQOL de Google](https://github.com/google/visqol). Ce pilote ne bénéficie d’aucune validation d’équivalence avec le binaire C++, POLQA ou un outil de recette commercial. Conserver les mêmes versions et les mêmes modèles pour comparer deux parcours.
+- La note MOS-LQO estime la qualité d’écoute sur le segment reçu. La médiane résume les phrases exploitables. Le dixième percentile apparaît dès dix valeurs. Un silence total, une phrase incomplète ou non reconnue peuvent empêcher la notation. Examiner aussi ces absences, les échecs et les fins anticipées pour éviter un biais favorable. Un code de sortie 2 avec un rapport produit signale qu’aucun extrait n’a pu être noté.
+- Le silence possible additionne les fenêtres de 10 ms où le niveau RMS de la référence dépasse 0,02 et celui de la réception reste sous 0,001, sur une pleine échelle de 1. Cette indication est sensible au niveau, à la synchronisation et au traitement audio. Elle ne permet pas de déduire une durée exacte de coupure réseau.
+- La radio est celle du mobile. Les compteurs RTP viennent du récepteur de chaque sens. Les temps d’activation des deux terminaux peuvent différer. Examiner les âges de mesure dans le CSV. Le MOS ALE est une moyenne cumulée distincte du MOS-LQO. Une cellule vide signale une valeur manquante. Contrôler les changements de PCI avec les traces Baicells ou EPC.
+
+## Limites et diagnostic
+
+Le mode automatique concerne les appels Rainbow directs. Si le contact n’est pas reconnu, vérifier les annuaires des deux comptes. Sans décrochage, contrôler le serveur, le rôle, l’adresse, le code et la transmission du sujet d’appel par ALE. Si le pilote manque après environ 6,5 s de média, l’essai est interrompu. Vérifier la version sur les deux appareils et la présence du média. L’application s’appuie sur deux points d’intégration de WebRTC m146 spécifiques au SDK Rainbow 2.83.0. Leur fonctionnement sur le matériel et le réseau réels reste à valider avant la campagne de mesure.
+
+Le mode **Appel simple** reste disponible pour la voix en direct avec un correspondant humain, de 10 à 60 s. Pour le second trajet, sélectionner Production après déconnexion, utiliser les accès autorisés, activer **Appel via le PBX** et appeler un poste interne de test. L’usage en production peut être facturé. Confirmer le passage par la passerelle dans les traces. Un essai PBX collecte les mesures disponibles sans enregistrement de référence ni notation ViSQOL automatique. Le test Sandbox ne valide pas ce trajet.
+
+Les enregistrements et les plans peuvent être sensibles. Utiliser des comptes de test autorisés et des terminaux dédiés. Les WAV sont enregistrés localement en mode appairé, après reconnaissance du pilote. Les ZIP peuvent aussi contenir le plan, la position et les notes. Ne pas saisir d’accès dans les champs libres. Supprimer les exports et les données de test selon les règles de conservation de l’entreprise.
+
+
+## Interpréter les résultats
+
+- Le CSV UTF-8 utilise le point-virgule et le point décimal. Les lignes MES représentent les mesures, EVT les événements et POINT les coordonnées en pourcentage du plan depuis le coin supérieur gauche. UTC et t_ms permettent une corrélation avec les journaux réseau. Synchroniser les horloges avant la campagne.
+- Boucle nominale de 500 ms. Android décide de la fraîcheur radio. Une ligne ne correspond pas nécessairement à un nouveau relevé. La synthèse compte les horodatages radio distincts avec un âge maximal de 5 s. Le seuil de −105 dBm est indicatif, à valider avec le client. Un changement de cellule reste à confirmer dans les traces Baicells ou EPC.
+- MOS ALE moyen cumulé par appel, selon les relevés du SDK. La synthèse retient la dernière moyenne observée. Le numéro de relevé évite de surpondérer les valeurs répétées. La gigue RTP est distincte du délai moyen du tampon fourni par ALE. La perte RX vaut les pertes supplémentaires divisées par la somme des paquets reçus et perdus supplémentaires. Le masquage compare les écarts des compteurs concealedSamples et totalSamplesReceived. Les interruptions dépendent des compteurs implémentés par WebRTC. Aucun indicateur ne remplace une écoute de contrôle.
+- Un tiret ou une cellule vide signifie que la donnée est indisponible. Des statistiques absentes ne signifient jamais zéro perte. Les indicateurs RX décrivent la réception locale. Pour étudier l’autre sens, collecter aussi au poste distant. Le PDF inclut jusqu’à 2 000 événements et le plan s’il contient des points. Le CSV conserve les lignes détaillées.
+
+## Compilation et vérification
+
+Utiliser JDK 21, Gradle 9.7.1, Android Gradle Plugin 9.4.0, Android SDK plateforme 37 et Build Tools 37.0.0. À la racine du dossier extrait, avec ANDROID_HOME configuré et les dépôts accessibles, exécuter `gradle testDebugUnitTest assembleDebug`. Pour une livraison interne durable, exécuter `gradle assembleRelease` puis signer l’APK avec la clé de l’entreprise. Aucun identifiant Rainbow n’est prérempli. La clé de signature privée, le secret et les mots de passe sont exclus. Changer de signature exige une désinstallation préalable si le nom du paquet reste identique.
+
+Les essais Robolectric ciblent les API 34 et 36. Les contrôles V2.4 comprennent une simulation de deux correspondants, des essais de perte de confirmation, de doublons et de messages invalides, les trois modes de calcul et les interactions avec les interfaces de messagerie via des doubles de test. La version 2.3 a ajouté des tests du placement après zoom, des gestes de déplacement, des changements de cellule, du rattachement des notes au bon appel, de la lecture du ZIP de la station et du rapport sur un plan fictif. Ils couvrent l’ouverture des écrans, la session, les exports, le sélecteur, la boîte de connexion, le routage vers les deux serveurs sur un double de test, les cas sans radio, les calculs sur données synthétiques, le chargement de classes et l’initialisation hors ligne de Rainbow. Ils ne valident ni la connexion au tenant, ni les appels, ni les périphériques audio, ni la remontée du modem sur site.
+
+Le SDK com.ale:rainbowsdk:2.83.0 déclare deux dépendances OTLite.sdk sans version exploitable dans son POM. Ce pilote exclut ces références, fournit les deux interfaces de conversion XMPP attendues et utilise com.google.capillary:lib-android:1.0.4. Faire valider les dépendances par ALE avant déploiement. L’accès aux statistiques détaillées utilise TelephonyMgr et la session WebRTC sous-jacente. Revérifier cet accès lors de toute mise à jour. Aucun service push n’est configuré.
+
+## Intégration de la V2
+
+Le build Android chaîne les callbacks publics setAudioBufferCallback et setPlaybackSamplesReadyCallback de JavaAudioDeviceModule.Builder dans le bytecode WebRTC livré à l’application. La classe TestAudio maintient les callbacks d’origine. Pendant un essai appairé, elle remplace le signal transmis par la référence et traite les échantillons de lecture. Cette intégration reste expérimentale et dépend de la construction du module audio par ALE. L’application ne déclenche pas le service d’enregistrement des appels ALE. Vérifier la compatibilité des versions et les conditions de distribution avant de diffuser hors du pilote.
+
+Les tests locaux incluent une simulation du temporisateur de 58 s, le filtrage des appels, la vérification AES-GCM sur une clé de test, la détection du pilote et une boucle audio synthétique de 56 s dans chaque sens, avec export WAV. Le coffre matériel, le décrochage, la libération côté serveur, les traitements DSP et la remontée des mesures radio doivent être contrôlés sur les terminaux réels. Le composant d’analyse Linux est distribué séparément avec les références WAV.
+
+## Moteur embarqué 2.1
+
+Le moteur Java Speech adapte le mode parole de ViSQOL aux deux phrases du pilote. Il détecte l’extrait dans le WAV, aligne les enveloppes et ajuste le niveau RMS. Il compare les spectrogrammes sur 21 bandes avec un banc de filtres gammatone, une sélection de segments par programmation dynamique et un réalignement fin. La sélection des segments de parole et les coefficients ERB sont préétablis pour les références fixes. L’analyse d’enveloppe utilise une FFT avec remplissage à la puissance de deux supérieure. Ces adaptations peuvent créer des écarts sur des signaux différents. Ne pas remplacer un fichier PCM sans régénérer les données associées et les valeurs de référence de l’autotest.
+
+LocalScore utilise les 84 caractéristiques spectrales et la valeur tau de 0,5 dans la signature predict du modèle lattice fourni par visqol-python 3.8.0. Le modèle est intégré au paquet et exécuté avec LiteRT 2.2.0. Les références et le modèle sont fournis, la compilation Android ne requiert pas Python. Pour régénérer les données fixes, exécuter reference.py depuis l’environnement de l’outil Linux 2.0. Les mentions d’origine et la licence Apache 2.0 se trouvent dans src/main/assets.
+
+Le contrôle hors téléphone a comparé 12 extraits synthétiques, six en boucle PCM et six passés par Opus, avec un retard de 300 ms et une coupure de 600 ms sur l’un des extraits Opus. Le vecteur produit par Java a été injecté dans le modèle LiteRT sur Linux. Écart absolu inférieur à 0,001 avec les scores de l’outil Linux arrondis à trois décimales pour cet échantillon. Ce contrôle ne valide pas les bibliothèques natives du terminal, les temps de calcul sur Android, la route audio, les sessions ALE réelles ni l’équivalence avec le logiciel C++ de Google. Faire un autotest puis un appel témoin sur chaque couple de téléphones avant recette.

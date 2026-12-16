@@ -1,0 +1,180 @@
+package fr.weaccess.terrain;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.os.Process;
+import java.io.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.*;
+import org.tensorflow.lite.Interpreter;
+
+/** Local analysis after hang-up. Only the single consumer thread owns LiteRT. */
+final class LocalScore {
+    static final ExecutorService queue=Executors.newSingleThreadExecutor();
+    static final AtomicInteger jobs=new AtomicInteger();
+    static volatile String status="En attente d’un test à deux terminaux", detail="", diagnostic="";
+    static volatile boolean testing;
+    static final String head="essai;sens;phrase;debut_s;mos_lqo;diagnostic\n";
+    private static Interpreter interpreter;
+    private static ByteBuffer model;
+    private static Speech up,down;
+
+    static Speech engine(Context app,boolean mobile)throws IOException{
+        Speech s=mobile?down:up;
+        if(s!=null)return s;
+        AssetManager am=app.getAssets();
+        // Receiver needs the phrase transmitted by the opposite role.
+        s=new Speech(TestAudio.load(app,!mobile),am.open("filters.dat"),am.open(mobile?"desc.vad":"mont.vad"));
+        if(mobile)down=s;else up=s;
+        return s;
+    }
+    static void load(Context app)throws IOException{
+        if(interpreter!=null)return;
+        try(InputStream in=app.getAssets().open("speech.tflite")){
+            ByteArrayOutputStream o=new ByteArrayOutputStream();
+            byte[] buf=new byte[16384];int n;
+            while((n=in.read(buf))>0)o.write(buf,0,n);
+            model=ByteBuffer.allocateDirect(o.size()).order(ByteOrder.nativeOrder());
+            model.put(o.toByteArray());model.rewind();
+        }
+        Interpreter t=new Interpreter(model,new Interpreter.Options().setNumThreads(1));
+        try{
+            t.allocateTensors();
+            if(t.getSignatureInputs("predict").length!=85)throw new IOException("model");
+            interpreter=t;
+        }catch(Exception e){t.close();throw e;}
+    }
+    static Map<String,Object> inputs(double[] vector){
+        if(vector.length!=84)throw new IllegalArgumentException();
+        String[] names={"fvnsim","fvnsim10_","fstdnsim","fvdegenergy"};
+        Map<String,Object> args=new HashMap<>();
+        for(int i=0;i<84;i++){
+            if(!Double.isFinite(vector[i]))throw new IllegalArgumentException();
+            args.put(names[i/21]+(i%21),new float[]{(float)vector[i]});
+        }
+        args.put("tau",new float[]{.5f});return args;
+    }
+    static double score(double[] vector){
+        Map<String,Object> args=inputs(vector);
+        double mean=0;for(int i=0;i<21;i++)mean+=vector[i];
+        if(mean/21<.15)return 1;
+        float[][] prediction={{Float.NaN}};
+        Map<String,Object> out=new HashMap<>();out.put("predictions",prediction);
+        interpreter.runSignature(args,out,"predict");
+        double s=prediction[0][0];
+        if(!(s>=1&&s<=5))throw new IllegalArgumentException("out of range");
+        return s;
+    }
+    static String fmt(double v){return Double.isFinite(v)?String.format(Locale.FRANCE,"%.2f",v):"—";}
+    static double median(List<Double> vals){
+        if(vals.isEmpty())return Double.NaN;
+        ArrayList<Double> x=new ArrayList<>(vals);Collections.sort(x);int n=x.size();
+        return (x.get((n-1)/2)+x.get(n/2))/2;
+    }
+    static String label(boolean mobile){return mobile?"Descendant":"Montant";}
+    static void afterCall(Context app,TestAudio a,int count){
+        if(app==null)return;
+        jobs.incrementAndGet();
+        status="Calcul local · "+label(a.mobile);detail=a.key;
+        queue.execute(()->{
+            try{
+                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                load(app);
+                Speech engine=engine(app,a.mobile);
+                double[] x=Speech.pcm(a.incoming,count);
+                StringBuilder csv=new StringBuilder(),notes=new StringBuilder();
+                List<Double> values=new ArrayList<>();
+                for(int i=0;i<3;i++){
+                    int t=(a.mobile?4:13)+18*i;
+                    Speech.Result r=engine.analyse(x,t);
+                    if(r.features!=null){
+                        r.mos=score(r.features);values.add(r.mos);
+                    }
+                    if(i>0)notes.append("   /   ");
+                    notes.append(fmt(r.mos));
+                    csv.append(row(a.key,a.dir,i+1,r));
+                }
+                String score=values.isEmpty()?"Aucune phrase exploitable":fmt(median(values))+" / 5";
+                save(a.root,a.key,a.dir,csv.toString());
+                detail=a.key+"   ·   "+values.size()+"/3 phrases\n"+notes;
+                status=label(a.mobile)+"   ·   "+score;
+            }catch(Exception|LinkageError|OutOfMemoryError problem){
+                detail=a.key+" · "+problem.getClass().getSimpleName();
+                status="Calcul indisponible · vérifier l’autotest";
+            }finally{jobs.decrementAndGet();}
+        });
+    }
+    static String row(String key,String dir,int i,Speech.Result r){
+        return key+";"+dir+";"+i+";"+(r.start<0?"":String.format(Locale.US,"%.3f",r.start/16000.))+";"+
+            (Double.isFinite(r.mos)?String.format(Locale.US,"%.3f",r.mos):"")+";"+r.reason+"\n";
+    }
+    static void save(File dir,String key,String side,String csv)throws IOException{
+        File out=new File(dir,key+"_"+side+".scores");
+        File tmp=new File(dir,out.getName()+".tmp");
+        try(FileOutputStream s=new FileOutputStream(tmp)){s.write(csv.getBytes(StandardCharsets.UTF_8));}
+        if(!tmp.renameTo(out))throw new IOException("rename");
+    }
+    static File[] files(File dir){
+        File[] list=dir.listFiles((d,n)->n.matches("[a-f0-9]{12}_(desc|mont)[.]scores"));
+        if(list==null)return new File[0];
+        Arrays.sort(list,Comparator.comparingLong(File::lastModified).reversed());
+        return list;
+    }
+    static void export(File dir,ZipOutputStream zip)throws IOException{
+        File[] entries=files(dir);if(entries.length==0)return;
+        zip.putNextEntry(new ZipEntry("visqol.csv"));
+        zip.write(("\ufeff"+head).getBytes(StandardCharsets.UTF_8));
+        for(File f:entries)MainActivity.transfer(f,zip);
+        zip.closeEntry();
+    }
+    static String history(File dir)throws IOException{
+        List<Double> up=new ArrayList<>(),down=new ArrayList<>();
+        StringBuilder text=new StringBuilder();
+        int n=0;
+        for(File f:files(dir)){
+            boolean mobile=f.getName().endsWith("_desc.scores");
+            List<Double> values=new ArrayList<>();
+            StringBuilder desc=new StringBuilder();
+            try(BufferedReader br=new BufferedReader(new InputStreamReader(new FileInputStream(f),StandardCharsets.UTF_8))){
+                String line;
+                while((line=br.readLine())!=null){
+                    String[] a=line.split(";",-1);if(a.length!=6)continue;
+                    if(!a[4].isEmpty())values.add(Double.parseDouble(a[4]));
+                    if(desc.length()>0)desc.append("   /   ");
+                    desc.append(a[4].isEmpty()?a[5]:fmt(Double.parseDouble(a[4])));
+                }
+            }
+            (mobile?down:up).addAll(values);n++;
+            text.append("\n\n").append(f.getName(),0,12).append("  ·  ").append(label(mobile))
+              .append("\nMédiane ").append(fmt(median(values))).append("   ·   ").append(values.size()).append("/3\n").append(desc);
+        }
+        if(n==0)return "Aucun calcul enregistré pour cette session.";
+        return "Médianes des phrases évaluées"+(down.isEmpty()?"":"\nDescendant   "+fmt(median(down))+"   ·   "+down.size()+" phrases")
+             +(up.isEmpty()?"":"\nMontant   "+fmt(median(up))+"   ·   "+up.size()+" phrases")+text;
+    }
+
+    static void check(Context context){
+        Context app=context.getApplicationContext();
+        if(testing||jobs.get()>0)return;
+        testing=true;diagnostic="Autotest en cours…";
+        queue.execute(()->{
+            long t=System.nanoTime();
+            try{
+                load(app);
+                Speech s=engine(app,true);
+                double good=score(s.features(s.ref.clone()));
+                double[] damaged=s.ref.clone();
+                Arrays.fill(damaged,16000,32000,0.);
+                double bad=score(s.features(damaged));
+                boolean ok=Math.abs(good-4.505)<.04&&Math.abs(bad-3.238)<.04;
+                diagnostic=(ok?"Autotest réussi":"Écart à vérifier")+" · "+fmt((System.nanoTime()-t)/1e9)+" s\nRéférence "+fmt(good)+"   ·   Coupure "+fmt(bad);
+            }catch(Exception|LinkageError|OutOfMemoryError e){
+                diagnostic="Autotest impossible · "+e.getClass().getSimpleName();
+            }finally{testing=false;}
+        });
+    }
+}

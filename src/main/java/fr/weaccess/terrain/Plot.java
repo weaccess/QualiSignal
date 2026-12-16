@@ -1,0 +1,124 @@
+package fr.weaccess.terrain;
+import android.content.Context;
+import android.graphics.*;
+import android.view.*;
+import java.util.*;
+
+final class Plot extends View {
+    final float d;
+    Survey data;
+    Bitmap image;
+    boolean floor,moved,walking;
+    static final int DOWN=0,UP=1,MIN=2,RSRP=3;
+    int layer=DOWN;
+    static float score(float[] p,int layer){
+        float down=p.length>3?p[3]:Float.NaN,up=p.length>4?p[4]:Float.NaN;
+        return layer==DOWN?down:layer==UP?up:Math.min(down,up);
+    }
+    float zoom=1,shiftX,shiftY,prevX,prevY;
+    ScaleGestureDetector pinch;
+    void resetZoom(){zoom=1;shiftX=shiftY=0;invalidate();}
+    static int quality(double v){return !Double.isFinite(v)?0xffc7d2dc:v>=4?0xff46ddaf:v>=3.5?0xffffc05a:0xffff777b;}
+    void constrain(){
+        float x=getWidth()*(zoom-1)/2,y=getHeight()*(zoom-1)/2;
+        shiftX=Math.min(x,Math.max(-x,shiftX));shiftY=Math.min(y,Math.max(-y,shiftY));
+    }
+    RectF area;
+    java.util.function.BiConsumer<Float,Float> tap;
+    Plot(Context c,boolean plan){super(c);d=getResources().getDisplayMetrics().density;floor=plan;setClickable(plan);
+        if(plan)pinch=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            public boolean onScale(ScaleGestureDetector g){
+                float old=zoom;zoom=Math.max(1,Math.min(6,zoom*g.getScaleFactor()));
+                float fx=g.getFocusX()-getWidth()/2f,fy=g.getFocusY()-getHeight()/2f;
+                shiftX=fx-(fx-shiftX)*zoom/old;shiftY=fy-(fy-shiftY)*zoom/old;
+                constrain();moved=true;invalidate();return true;
+            }
+        });
+    }
+    static int signal(int n){return n==0?0xff96a9b9:n>=-95?0xff41dfb4:n>=-105?0xffffbb58:0xffff7278;}
+    protected void onDraw(Canvas c){
+        super.onDraw(c);
+        float w=getWidth(),h=getHeight();
+        if(data==null)return;
+        if(floor){
+            if(image==null){
+                Paint p=Survey.paint(0xff31495d,1,false);
+                for(float x=0;x<w;x+=24*d)c.drawLine(x,0,x,h,p);
+                for(float y=0;y<h;y+=24*d)c.drawLine(0,y,w,y,p);
+                Paint msg=Survey.paint(0xffc7dae8,(int)(14*d),true);msg.setTextAlign(Paint.Align.CENTER);
+                c.drawText("Importer un plan pour commencer",w/2,h/2,msg);
+            }else {
+                float dx=w*(1-zoom)/2,dy=h*(1-zoom)/2;
+                RectF bounds=new RectF(dx,dy,w-dx,h-dy);bounds.offset(shiftX,shiftY);
+                area=walking?WalkReport.map(c,image,bounds,d,data.walk):map(c,image,bounds,data.points,d,layer);
+            }
+            return;
+        }
+        Paint label=Survey.paint(0xffa4bbcd,(int)(10*d),false);
+        Paint line=Survey.paint(0xff345065,1,false);line.setStrokeWidth(d);
+        float left=38*d,right=w-8*d,top=11*d,dy=(h-34*d)/60;
+        for(int i=0;i<4;i++){float y=top+20*dy*i;c.drawText("−"+(65+i*20),0,y+3*d,label);c.drawLine(left,y,right,y,line);}
+        c.drawText("−60 s",left,h-4*d,label);label.setTextAlign(Paint.Align.RIGHT);c.drawText("Maintenant",right,h-4*d,label);
+        int k=120-data.graph.size();float lx=-1,ly=0;
+        line.setStrokeWidth(d*2.3f);line.setStrokeCap(Paint.Cap.ROUND);
+        for(int r:data.graph){
+            float x=left+(right-left)*k++/119;
+            if(r==0){lx=-1;continue;}
+            float y=top+dy*Math.max(0,Math.min(60,-65-r));
+            line.setColor(signal(r));if(lx>=0)c.drawLine(lx,ly,x,y,line);else c.drawCircle(x,y,2*d,line);lx=x;ly=y;
+        }
+    }
+    static RectF map(Canvas c,Bitmap img,RectF bounds,List<float[]> points,float scale){
+        return map(c,img,bounds,points,scale,RSRP);
+    }
+    static RectF map(Canvas c,Bitmap img,RectF bounds,List<float[]> points,float scale,int layer){
+        boolean mos=layer!=RSRP;
+        float factor=Math.min(bounds.width()/img.getWidth(),bounds.height()/img.getHeight());
+        float hw=img.getWidth()*factor/2,hh=img.getHeight()*factor/2;
+        RectF r=new RectF(bounds.centerX()-hw,bounds.centerY()-hh,bounds.centerX()+hw,bounds.centerY()+hh);
+        c.drawBitmap(img,null,r,new Paint(Paint.FILTER_BITMAP_FLAG));
+        Paint p=Survey.paint(0xff0a2133,(int)(10*scale),true);p.setTextAlign(Paint.Align.CENTER);
+        float px=-1,py=0;int i=0;
+        for(float[] point:points){
+            float x=r.left+point[0]*r.width(),y=r.top+point[1]*r.height();
+            p.setColor(0xff0f273b);p.setStrokeWidth(2*scale);if(!mos&&px>=0)c.drawLine(px,py,x,y,p);
+            int color=mos?quality(score(point,layer)):signal(Math.round(point[2]));
+            float radius=(i>=99?13:11)*scale;
+            float ax=x,ay=y;
+            if(r.width()>2*radius&&r.height()>2*radius){
+                x=Math.max(r.left+radius,Math.min(x,r.right-radius));
+                y=Math.max(r.top+radius,Math.min(y,r.bottom-radius));
+            }
+            c.drawLine(ax,ay,x,y,p);
+            c.drawCircle(x,y,radius,p);p.setColor(color);c.drawCircle(x,y,radius-1.6f*scale,p);
+            p.setColor(0xff0a2033);c.drawText(""+(++i),x,y+3*scale,p);px=x;py=y;
+        }
+        return r;
+    }
+    float downX,downY;
+    public boolean onTouchEvent(MotionEvent e){
+        if(!floor)return false;
+        pinch.onTouchEvent(e);
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            moved=false;prevX=downX=e.getX();prevY=downY=e.getY();
+            if(zoom>1&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+        }else if(action==MotionEvent.ACTION_POINTER_DOWN){
+            moved=true;if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+        }else if(action==MotionEvent.ACTION_MOVE){
+            if(Math.hypot(e.getX()-downX,e.getY()-downY)>8*d)moved=true;
+            if(moved&&zoom>1&&e.getPointerCount()==1&&!pinch.isInProgress()){
+                shiftX+=e.getX()-prevX;shiftY+=e.getY()-prevY;constrain();invalidate();
+            }
+            prevX=e.getX();prevY=e.getY();
+        }else if(action==MotionEvent.ACTION_POINTER_UP){
+            int remain=e.getActionIndex()==0?1:0;prevX=e.getX(remain);prevY=e.getY(remain);
+        }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+            if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
+            if(action==MotionEvent.ACTION_UP&&!moved&&area!=null&&image!=null&&area.contains(e.getX(),e.getY())&&Math.hypot(e.getX()-downX,e.getY()-downY)<8*d){
+                performClick();if(tap!=null)tap.accept((e.getX()-area.left)/area.width(),(e.getY()-area.top)/area.height());
+            }
+        }return true;
+    }
+    public boolean performClick(){super.performClick();return true;}
+}

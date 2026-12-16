@@ -1,0 +1,84 @@
+buildscript {
+ repositories { google {content {includeGroupByRegex 'com.android.*'; includeGroupByRegex 'androidx.*'; includeGroupByRegex 'com.google.testing.*'}}; mavenCentral() }
+ dependencies { classpath 'com.android.tools.build:gradle:9.4.0'; classpath 'org.ow2.asm:asm:9.9' }
+}
+apply plugin: 'com.android.application'
+
+android {
+ namespace 'fr.weaccess.terrain'
+ compileSdk 37
+ buildToolsVersion "37.0.0"
+ defaultConfig {
+    applicationId 'fr.weaccess.terrain'
+    minSdk 29
+    targetSdk 36
+    versionCode 9
+    versionName '2.6.0'
+    ndk {abiFilters 'arm64-v8a','armeabi-v7a','x86_64'}
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17;targetCompatibility JavaVersion.VERSION_17 }
+ packaging { jniLibs { useLegacyPackaging = true }; resources { excludes += ['META-INF/LICENSE*','META-INF/NOTICE*','META-INF/DEPENDENCIES','META-INF/INDEX.LIST','META-INF/*.kotlin_module','META-INF/versions/9/OSGI-INF/MANIFEST.MF'] } }
+}
+dependencies {
+ implementation('com.ale:rainbowsdk:2.83.0') { exclude group: 'OTLite.sdk' }
+ // Rainbow already brings the full LiteRT runtime. Expose both Java APIs to javac.
+ implementation('com.google.ai.edge.litert:litert:2.2.0') { transitive = false }
+ implementation('com.google.ai.edge.litert:litert-api:2.2.0') { transitive = false }
+ implementation 'com.google.capillary:lib-android:1.0.4'
+}
+tasks.register('resolveAll') {
+ doLast { configurations.releaseRuntimeClasspath.files.each {println it.name} }
+}
+android { testOptions { unitTests.includeAndroidResources = true } }
+dependencies {
+ testImplementation 'junit:junit:4.13.2'
+ testImplementation 'org.robolectric:robolectric:4.16.1'
+}
+tasks.withType(Test).configureEach {
+ maxHeapSize = "2g"
+ if (System.getenv('ROBOJARS')) {
+ systemProperty "robolectric.offline","true"
+ systemProperty "robolectric.dependency.dir",System.getenv('ROBOJARS')
+ }
+}
+tasks.register('resolveTests') {doLast { configurations.debugUnitTestRuntimeClasspath.files.each {println it.name} }}
+android { lint { checkReleaseBuilds = true } }
+
+// Chain the two public audio callbacks of libwebrtc m146 in the app build only.
+// The Rainbow SDK, its native libraries and the original Maven archives stay intact.
+import com.android.build.api.instrumentation.*
+import org.objectweb.asm.*
+
+abstract class TerrainAudioFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    boolean isInstrumentable(ClassData data) {
+        data.className == 'org.webrtc.audio.JavaAudioDeviceModule$Builder'
+    }
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        return new TerrainAudioVisitor(next)
+    }
+}
+class TerrainAudioVisitor extends ClassVisitor {
+    TerrainAudioVisitor(ClassVisitor next) { super(Opcodes.ASM9,next) }
+    @Override MethodVisitor visitMethod(int a,String n,String d,String sig,String[] ex) {
+        MethodVisitor visitor=super.visitMethod(a,n,d,sig,ex)
+        if(n=='setAudioBufferCallback'||n=='setPlaybackSamplesReadyCallback'){
+            return new TerrainCallback(visitor,d.substring(1,d.indexOf(')')))
+        }
+        return visitor
+    }
+}
+class TerrainCallback extends MethodVisitor {
+    String t
+    TerrainCallback(MethodVisitor visitor,String type) { super(Opcodes.ASM9,visitor);t=type }
+    @Override void visitCode() {
+        super.visitCode()
+        super.visitVarInsn(Opcodes.ALOAD,1)
+        super.visitMethodInsn(Opcodes.INVOKESTATIC,'fr/weaccess/terrain/TestAudio','chain','('+t+')'+t,false)
+        super.visitVarInsn(Opcodes.ASTORE,1)
+    }
+}
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.instrumentation.transformClassesWith(TerrainAudioFactory,InstrumentationScope.ALL) { }
+    }
+}

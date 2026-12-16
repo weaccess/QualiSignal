@@ -1,0 +1,8 @@
+Weaccess Terrain 2.1
+Local speech analysis adapted in Java from ViSQOL (Google LLC, https://github.com/google/visqol)
+and visqol-python 3.8.0 (Shan Jiang, https://github.com/talker93/visqol-python).
+Apache License 2.0, see LICENSE-Visqol.txt.
+Changes: two fixed references, precomputed speech filters and voice activity indices,
+radix-2 envelope padding, mobile processing and local reporting.
+speech.tflite is the unmodified speech lattice model distributed with visqol-python.
+LiteRT (Google) 2.2.0 is used for model inference. This implementation is an independent pilot.

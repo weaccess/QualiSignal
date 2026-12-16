@@ -1,0 +1,195 @@
+package fr.weaccess.terrain;
+import android.content.*;
+import android.graphics.*;
+import android.os.*;
+import java.util.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+
+final class Survey {
+    static final int PAPER=0xffffffff,INK=0xff0d1d30,MINT=0xff57e5bb,GRAY=0xff486175,TEAL=0xff006857;
+    final Walk walk=new Walk();
+    final BenchLog net=new BenchLog();
+    final File root;
+    final ArrayList<String> logs=new ArrayList<>();
+    final ArrayList<float[]> points=new ArrayList<>();
+    final ArrayList<SitePoint> sites=new ArrayList<>();
+    SitePoint pending;
+    File directory(){return new File(root,base);}
+    SitePoint markCall(float x,float y,Radio r,String id){
+        long t=Voice.now();
+        SitePoint a=new SitePoint(points.size()+1,x,y,id,now(),t);
+        if(r.reading().valid(t))a.spot=r.reading();
+        a.pin[2]=a.spot==null||r.rsrp.isEmpty()?0:Integer.parseInt(r.rsrp);
+        points.add(a.pin);sites.add(a);pending=a;
+        String old=statsId;statsId=";"+id+";terrain;";
+        save("POINT","Appel P"+a.number+" · "+id,Voice.num(x*100,3),Voice.num(y*100,3));
+        statsId=old;
+        return a;
+    }
+    void settle(Voice v,Radio r,boolean cancelled){
+        SitePoint a=pending;if(a==null)return;
+        long t=Voice.now();
+        if(v.trial.engaged&&a.key.equals(v.trial.key)){
+            a.sample(r,v,t);return;
+        }
+        a.end(t,cancelled);
+        if(LocalScore.jobs.get()!=0){return;}
+        a.finishScore(directory());
+        pending=null;
+        event("P"+a.number+" · "+a.key+" · "+a.state+" · MOS desc. "+val(a.desc(),""));
+    }
+    final ArrayList<String> events=new ArrayList<>();
+    final ArrayDeque<Integer> graph=new ArrayDeque<>();
+    String name="",base="",lastKey="",lastPci="",lastRoute="",lastData="",when="",error="",lastRaw="";
+    File file;
+    BufferedWriter writer;
+    int rows,changes,markers,good,fresh;
+    double sum=0;int worst=0;
+    long start,elapsed,prevTs=-1,prevStats=-1;
+    double minScore=Double.POSITIVE_INFINITY,lastScore=Double.NaN;
+    String lastCodec="",maxLost="",maxConcealed="";
+    boolean radioBreak=true;
+    Survey(Context c){root=new File(c.getFilesDir(),"sessions");root.mkdirs();}
+    static String fmt(long ms){long s=ms/1000;return String.format(Locale.FRANCE,"%02d:%02d:%02d",s/3600,(s/60)%60,s%60);}
+    boolean running(){return writer!=null;}
+    String now(){return fmt(running()?Voice.now()-start:elapsed);}
+    static String safe(String str){String s=str.replace(';',',').replaceAll("[\\r\\n\\t\"]"," ").trim();return s.matches("^[=+@-].*")?"'"+s:s;}
+    void begin(String label) throws IOException{
+        name=safe(label);when=LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm:ss"));
+        base="Terrain_"+LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"));
+        file=new File(root,base+".csv");writer=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file),StandardCharsets.UTF_8));
+        writer.write("\ufeffutc;t_ms;type;parcours;evenement;route;sim_data;plmn;tac;eci;pci;earfcn;bande;rsrp_dbm;rsrq_db;rssnr_android_db;age_radio_ms;voisins;appel;media;codec;mos_ale_moyen_appel;qualite_ale;rtt_ale_moy_ms;buffer_ale_moy_ms;rtt_rtcp_ms;jitter_rtp_ms;rx_cumul;perdus_cumul;rejetes_cumul;perte_intervalle_pct;echantillons_cumul;masques_cumul;masquage_intervalle_pct;interruptions_cumul;duree_interruptions_cumul_ms;age_stats_ms;x_plan_pct;y_plan_pct;terminal;android;latitude;longitude;precision_m;age_position_ms;numero_releve_ale;essai;role;temps_audio_ms;rssi_dbm;cqi;timing_advance\n");
+        start=Voice.now();event("Début · "+name);
+    }
+    void event(String msg){
+        String line=now()+"   "+msg;
+        logs.add(0,line);if(logs.size()>80)logs.remove(logs.size()-1);
+        if(running()){
+            if(events.size()<2000)events.add(line);
+            save("EVT",safe(msg),"","");
+        }
+    }
+    void finish(){if(!running())return;elapsed=Voice.now()-start;event("Fin de session");close();}
+    void close(){try{if(writer!=null)writer.close();}catch(IOException e){error="Échec d’écriture";}writer=null;}
+    void save(String type,String msg,String x,String y){
+        if(!running())return;
+        try{
+            String suffix=lastData;
+            if(lastData.isEmpty()) suffix=new String(new char[31]).replace((char)0,(char)59);
+            writer.write(String.join(";",Instant.now().toString(),""+(Voice.now()-start),type,name,msg,suffix,x,y,safe(Build.MANUFACTURER+" "+Build.MODEL),Build.VERSION.RELEASE,geo,statsId,extraRadio)+"\n");
+            if(!type.equals("MES")||rows%4==0)writer.flush();
+        }catch(IOException e){error="Stockage indisponible · session arrêtée";close();}
+    }
+    String extraRadio=";;";
+    String geo=";;;",statsId=";;;";
+    void point(float x,float y,Radio r){
+        int signal=r.age()>=0&&r.age()<=5000&&!r.rsrp.isEmpty()?Integer.parseInt(r.rsrp):0;
+        points.add(new float[]{x,y,signal});
+        String msg="Repère "+points.size()+" · PCI "+r.pci;
+        String line=now()+"   "+msg;
+        logs.add(0,line);if(logs.size()>80)logs.remove(logs.size()-1);
+        save("POINT",msg,Voice.num(x*100,3),Voice.num(y*100,3));
+    }
+    String current="",feed="";
+    void sample(Radio r,Voice v,android.location.Location gps){
+        boolean valid=r.age()>=0&&r.age()<=5000&&!r.rsrp.isEmpty();
+        int strength=valid?Integer.parseInt(r.rsrp):0;
+        graph.add(strength);if(graph.size()>120)graph.removeFirst();
+        if(!running())return;
+        long age=v.lastRaw==0?-1:Voice.now()-v.lastRaw;
+        boolean raw=v.active&&age>=0&&age<2500;
+        String[] data={r.route,""+r.dataId,r.plmn,r.tac,r.ci,r.pci,r.freq,r.band,r.rsrp,r.rsrq,r.snr,r.age()<0?"":""+r.age(),r.neighbors,v.state,v.inCall?v.environment().label+" · "+v.path:"",
+            v.active?v.codec:"",v.active?v.mos:"",v.active?v.quality:"",v.active?v.rtt:"",v.active?v.buffer:"",raw?v.rawRtt:"",raw?v.jitter:"",
+            v.active?v.received:"",v.active?v.lost:"",v.active?v.discard:"",raw?v.pctLost:"",raw?v.samples:"",raw?v.concealed:"",raw?v.deltaConceal:"",raw?v.cuts:"",raw?v.gapMs:"",age>=0&&v.active?""+age:""};
+        lastData=String.join(";",data);extraRadio=String.join(";",r.rssi,r.cqi,r.ta);
+        geo=gps==null?";;;":gps.getLatitude()+";"+gps.getLongitude()+";"+gps.getAccuracy()+";"+(Voice.now()-gps.getElapsedRealtimeNanos()/1000000);
+        statsId=(v.active&&v.sdkCount>0?""+v.sdkCount:"")+";"+(v.trial.engaged?v.trial.key+";"+(v.trial.station?"station":"terrain")+";"+(v.activeAt>0?""+(Voice.now()-v.activeAt):""):";;");
+        settle(v,r,false);
+        walk.tick(this,r,v,Voice.now());
+        SitePoint a=pending;
+        boolean marked=a!=null&&v.trial.engaged&&a.key.equals(v.trial.key);
+        rows++;save("MES","",marked?Voice.num(a.pin[0]*100,3):"",marked?Voice.num(a.pin[1]*100,3):"");
+        if(!lastRoute.equals(r.route)){event("Accès par défaut · "+r.route);lastRoute=r.route;}
+        if(walk.enabled){changes=walk.changes.size();}else if(!r.key.isEmpty()&&r.age()<=5000&&r.age()>=0){
+            String key=r.dataId+"|"+r.key;
+            if(!lastKey.isEmpty()&&!key.equals(lastKey)&&!radioBreak){
+                changes++;event("Cellule observée · PCI "+lastPci+" → "+r.pci);
+            }
+            if(radioBreak)event("Cellule LTE · PCI "+r.pci+" · EARFCN "+r.freq);
+            radioBreak=false;lastKey=key;lastPci=r.pci;
+        }else if(!radioBreak){event("Cellule absente ou relevé ancien");radioBreak=true;}
+        if(valid&&prevTs!=r.measured){
+            prevTs=r.measured;fresh++;sum+=strength;worst=Math.min(strength,worst);if(strength>=-105)good++;
+        }
+        if(v.active&&!v.mos.isEmpty()){
+            lastScore=Double.parseDouble(v.mos);minScore=Math.min(minScore,lastScore);lastCodec=v.codec;
+        }
+        if(raw&&prevStats!=v.lastRaw){
+            prevStats=v.lastRaw;
+            if(!v.pctLost.isEmpty()&&(maxLost.isEmpty()||Double.parseDouble(v.pctLost)>Double.parseDouble(maxLost)))maxLost=v.pctLost;
+            if(!v.deltaConceal.isEmpty()&&(maxConcealed.isEmpty()||Double.parseDouble(v.deltaConceal)>Double.parseDouble(maxConcealed)))maxConcealed=v.deltaConceal;
+        }
+    }
+    static String val(String x,String suffix){return x.isEmpty()?"—":x+suffix;}
+    String mapSummary(){
+        int down=0,up=0,both=0;
+        for(SitePoint a:sites){if(SitePoint.count(a.down)>0)down++;if(SitePoint.count(a.up)>0)up++;if(SitePoint.count(a.down)>0&&SitePoint.count(a.up)>0)both++;}
+        return "Descendant  "+down+"/"+sites.size()+"     ·     Montant  "+up+"/"+sites.size()+"     ·     Deux sens  "+both+"/"+sites.size();
+    }
+    String coverage(){return fresh==0?"—":Voice.num(100d*good/fresh,1)+" %";}
+    String[][] results(){return new String[][]{
+        {"Durée de la session",now()},{"Relevés LTE distincts et récents",""+fresh},{"RSRP moyen",fresh==0?"—":Voice.num(sum/fresh,1)+" dBm"},
+        {"RSRP minimal",fresh==0?"—":worst+" dBm"},{"Relevés avec RSRP ≥ −105 dBm",coverage()},{"Changements de cellule observés",""+changes},
+        {"Défauts signalés par le technicien",""+markers},{"Dernier codec observé",val(lastCodec,"")},{"Dernier MOS moyen ALE (appel)",val(Voice.num(lastScore,2),"")},
+        {"Pertes RX maximales par intervalle",val(maxLost," %")},{"Audio masqué maximal par intervalle",val(maxConcealed," %")},{"Repères sur plan",""+points.size()}};}
+    static Paint paint(int color,int size,boolean bold){
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setTextSize(size);p.setColor(color);if(bold)p.setTypeface(Typeface.DEFAULT_BOLD);return p;
+    }
+    static String clip(Paint p,String s,int w){return p.measureText(s)>w?s.substring(0,p.breakText(s,true,w-13,null))+"…":s;}
+    void pdf(Bitmap plan)throws IOException{
+        SitePoint.export(directory(),sites);
+        net.export(directory());walk.export(directory());
+        int extra=PlanReport.pages(this)+net.pages()+WalkReport.pages(walk);
+        int pages=extra+1+(plan!=null&&points.size()>0?1:0)+(events.size()+26)/27;
+        File temp=new File(root,base+".pdf.part");
+        try(RasterPdf doc=new RasterPdf(temp,pages)){
+        Paint bold=paint(INK,16,true),txt=paint(INK,11,false),small=paint(GRAY,10,false),tag=paint(TEAL,11,true);
+        PlanReport.write(doc,this,plan,pages);
+        net.report(doc,this,PlanReport.pages(this)+1,pages);
+        WalkReport.render(doc,this,plan,PlanReport.pages(this)+net.pages()+1,pages);
+        for(int i=1+extra;i<=pages;i++){
+            Canvas c=doc.page();c.drawColor(PAPER);
+            c.drawRect(0,0,595,6,paint(TEAL,1,false));c.drawText("WEACCESS    /    TERRAIN     •     LTE    +    VOIX",36,42,tag);c.drawText(when,429,42,small);
+            c.drawText(clip(bold,name,520),36,81,bold);
+            c.drawText(Build.MANUFACTURER+" "+Build.MODEL+"    ·    Android "+Build.VERSION.RELEASE+"    ·    Terrain 2.6",36,103,small);
+            if(i==1+extra){
+                int y=146;
+                for(String[] pair:results()){
+                    c.drawRect(35,y-18,556,y+12,paint(0xffeff5f6,1,false));c.drawText(pair[0],45,y+2,txt);c.drawText(pair[1],402,y+2,tag);y+=36;
+                }
+                c.drawText("Interprétation",36,615,bold);
+                String[] notes={"Le MOS ALE est une estimation réseau cumulée par appel. ViSQOL est calculé séparément.",
+                "Le signal est compté une fois par horodatage radio, avec une ancienneté maximale de 5 s.",
+                "Un changement de cellule doit être confirmé dans les traces réseau pour établir un handover.",
+                "Les maxima par intervalle utilisent les écarts entre compteurs WebRTC successifs.",
+                "Un tiret indique une valeur indisponible. Le CSV fournit les horodatages UTC et le détail.",
+                "Une position GPS peut être ancienne. Consulter son âge et sa précision dans le CSV."};
+                for(int n=0;n<notes.length;n++)c.drawText(notes[n],36,644+n*19,small);
+            }else if(i==pages&&plan!=null&&!points.isEmpty()){
+                c.drawText("Couverture LTE · RSRP par point",36,140,bold); Plot.map(c,plan,new RectF(36,164,559,719),points,1);
+                c.drawText("Vert ≥ −95 dBm     •     Orange ≥ −105 dBm     •     Rouge < −105 dBm     •     Gris sans relevé",36,750,small);
+            }else{
+                c.drawText("Journal des événements",36,142,bold);
+                int start=(i-extra-2)*27;
+                for(int n=start;n<Math.min(start+27,events.size());n++)c.drawText(clip(txt,events.get(n),519),36,174+(n-start)*22,txt);
+                if(events.size()==2000)c.drawText("Limité à 2 000 événements. Voir le CSV pour la suite.",36,780,small);
+            }
+            c.drawText("Mesures terrain     /     Document de travail",36,810,small);c.drawText(i+" / "+pages,520,810,small);doc.finishPage();
+        }
+        }
+        if(!temp.renameTo(new File(root,base+".pdf")))throw new IOException("Remplacement du PDF impossible");
+    }
+}
