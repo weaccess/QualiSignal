@@ -104,12 +104,115 @@ final class Voice {
         TestAudio.arm(new TestAudio(root,id,!trial.station,trial.reference));
         event.accept("Essai "+trial.dialed+" · "+id+" · "+(trial.station?"station":"terrain"));
     }
+    // All transitions run on the main looper. One coroutine job per attempt:
+    // stopEchoTest() by itself does not complete the SDK's suspended await().
+    private EchoRun echoRun;
+    static String networkMos(double value){
+        return value>=1&&value<=5?num(value,2):"";
+    }
+    void armEcho(Context ctx,File dir,boolean plan,int count,int pause){
+        if(!ready||inCall||attempt||trial.armed||trial.engaged||!foreground||!measuring||
+           LocalScore.testing||LocalScore.jobs.get()!=0){
+            event.accept("Connexion et mesure au premier plan requises, hors appel");return;
+        }
+        try{
+            root=dir;automatic=false;TestAudio.scoringContext=ctx.getApplicationContext();
+            trial.startEcho(plan,count,pause,TestAudio.load(ctx,true),now());
+            event.accept("Écho ALE · "+current.label+" · "+count+" essais max · 20 s max");
+            TestAudio.last="Écho audio prêt";
+        }catch(Exception e){event.accept("Préparation de l’écho impossible");}
+    }
+    boolean startLeg(String key){
+        if(!trial.echo){
+            prepare(key);dial(false,trial.target,trial.limit);
+            if(!attempt){TestAudio.stop(false);relay.end(trial.key,false,now());trial.finish(false,false,now());trial.disarm();event.accept("Échec de numérotation");}
+            return attempt;
+        }
+        try{
+            if(!sdk.webRTC().getCalls().isEmpty()||sdk.telephony().getCallSessionsToDisplay().getSessionsToDisplay().length!=0){
+                trial.disarm();event.accept("Écho refusé · autre appel présent");return false;
+            }
+            EchoRun run=new EchoRun();
+            TestAudio audio=new TestAudio(root,key,true,trial.reference,true);
+            reset();path="Écho ALE";state="Connexion à l’écho";dialAt=now();
+            trial.engaged=true;trial.dialed++;trial.key=key;trial.sid="";
+            attempt=true;planned=trial.limit;clock(dialAt,trial.limit);
+            echoRun=run;
+            TestAudio.arm(audio);
+            LocalScore.status="Écho en cours";LocalScore.detail=key;
+            event.accept("Écho ALE · "+key+" · "+current.label);
+            echoRun.start();return true;
+        }catch(Exception|LinkageError e){
+            if(echoRun!=null)echoRun.close("Écho indisponible · "+e.getClass().getSimpleName(),false);
+            else {trial.disarm();event.accept("Service d’écho indisponible");}
+            return false;
+        }
+    }
+    private final class EchoRun implements Continuation<RainbowResult<CallQuality>> {
+        final kotlinx.coroutines.CompletableJob job=kotlinx.coroutines.JobKt.Job((kotlinx.coroutines.Job)null);
+        public CoroutineContext getContext(){return job.plus(kotlinx.coroutines.Dispatchers.getMain());}
+        public void resumeWith(Object result){h.post(()->completeEcho(result));}
+        void start(){
+            Object res=sdk.echoTest().startEchoTest(this);
+            if(res!=kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED())resumeWith(res);
+        }
+        void completeEcho(Object res){
+            if(echoRun!=this)return;
+            boolean ok=res instanceof RainbowResult<?> r&&r.isSuccess();
+            int code=res instanceof RainbowResult<?> r&&r.getError()!=null?r.getError().getCode():0;
+            boolean audioDone=activeAt>0&&now()-activeAt>=7900;
+            String message=ok?"Écho terminé":code==418&&audioDone?"Phase vidéo bloquée":
+                "Écho ALE interrompu ou refusé"+(code>0?" · code "+code:"")+" · "+current.label;
+            close(message,ok||audioDone);
+        }
+        void poll(WebRTC rtc,List<WebRTCCall> calls,boolean phoneBusy){
+            if(phoneBusy||calls.size()>1){close("Écho annulé · appel concurrent",false);return;}
+            if(calls.isEmpty()){
+                if(seen)close("Fin du média d’écho",activeAt>0&&now()-activeAt>=7900);
+                return;
+            }
+            WebRTCCall c=calls.get(0);
+            if(!c.isEchoTestCall()||c.getHasVideo()||c.getInitiatedWithVideo()||c.getInitiatedWithShare()||
+                (!trial.sid.isEmpty()&&!trial.sid.equals(c.getSid()))){
+                close("Écho annulé · média inattendu",false);return;
+            }
+            call=c;trial.sid=c.getSid();seen=inCall=true;
+            if(!c.isAudioConnected()){
+                if(active)close("Audio de l’écho perdu",false);
+                return;
+            }
+            if(!active){
+                // EchoTestMgr muted all remote tracks at connection. Only restore
+                // playback when this single, explicitly requested echo is present.
+                rtc.muteOnlyDistant(false);
+                active=true;attempt=false;activeAt=now();trial.picked++;
+                state="Écho audio";TestAudio.go();
+                event.accept("Écho connecté · "+(activeAt-dialAt)+" ms");
+            }
+            sampleStats(rtc);
+            if(now()-activeAt>=9000||sdkCount>=9)close("Fin de la fenêtre audio",true);
+        }
+        void close(String reason,boolean keep){
+            if(echoRun!=this)return;
+            echoRun=null;cancelClock();
+            if(!keep||activeAt==0)trial.disarm();
+            if(seen)TestAudio.silenceTail=true;
+            if(TestAudio.current!=null)TestAudio.current.started=false;
+            job.cancel((java.util.concurrent.CancellationException)null);
+            try{sdk.echoTest().stopEchoTest();}
+            catch(Exception e){trial.disarm();event.accept("Vérifier la libération de l’écho");}
+            event.accept(reason+" · "+trial.key+" · MOS réseau "+(mos.isEmpty()?"indisponible":mos));
+            ending=keep;
+            if(!keep)TestAudio.stop(false);
+            finished();
+            state=reason;previous=state;
+        }
+    }
     void schedule(){
-        if(!trial.armed)return;
+        if(!trial.armed||LocalScore.testing)return;
         if(!foreground||!measuring||!ready||now()>=trial.expires){abort();return;}
         if(!trial.onPlan&&!trial.station&&!trial.engaged&&!inCall&&!attempt&&now()>=trial.next&&LocalScore.jobs.get()==0){
-            prepare(Trial.id());dial(false,trial.target,trial.limit);
-            if(!attempt){TestAudio.stop(false);relay.end(trial.key,false,now());trial.finish(false,false,now());trial.disarm();event.accept("Série interrompue · échec de numérotation");}
+            startLeg(Trial.id());
         }
     }
     boolean canPlace(){
@@ -118,9 +221,7 @@ final class Voice {
     }
     boolean place(String key){
         if(!canPlace())return false;
-        prepare(key);dial(false,trial.target,trial.limit);
-        if(!attempt){TestAudio.stop(false);relay.end(trial.key,false,now());trial.finish(false,false,now());trial.disarm();return false;}
-        return true;
+        return startLeg(key);
     }
     boolean paired(WebRTCCall c){
         return c!=null&&c.getDistant()!=null&&trial.peer.equals(c.getDistant().getId())&&
@@ -192,6 +293,7 @@ final class Voice {
     }
     void dial(boolean standard,String target,int duration){
         if(duration<10||duration>60){event.accept("Durée autorisée de 10 à 60 s");return;}
+        if(!standard&&(!trial.engaged||trial.echo)){event.accept("Appairage requis");return;}
         if(standard&&!current.pbx()){event.accept("PBX indisponible en Sandbox");return;}
         if(!ready||inCall||attempt){event.accept("Connexion requise ou appel déjà en cours");return;}
         long began=now();
@@ -205,24 +307,18 @@ final class Voice {
                 var contact=sdk.contacts().getContactFromEmail(target);
                 if(contact==null){event.accept("Contact absent · utiliser un compte déjà dans l’annuaire Rainbow synchronisé");return;}
                 if(trial.engaged&&!trial.peer.equals(contact.getId())){event.accept("Identité du contact modifiée");return;}
-                sdk.webRTC().makeCall(contact,false,false,trial.engaged?Trial.label(trial.code,trial.key,duration):"Test de qualité voix");
+                sdk.webRTC().makeCall(contact,false,false,Trial.label(trial.code,trial.key,duration));
             }
             reset();dialAt=began;clock(began,duration);deadline=Math.min(cut,dialAt+16000);attempt=true;planned=duration;path=standard?"PBX demandé":"Rainbow";
             event.accept("Appel sortant · "+path+" · "+duration+" s maximum, sonnerie comprise");
         }catch(Throwable e){event.accept("Échec d’appel · "+e.getClass().getSimpleName());}
-    }
-    void answer(){
-        try{
-            if(!incoming||trial.armed||trial.engaged)return;
-            if(cut==0)clock(now(),60);
-            if(pbx!=null)sdk.telephony().takeCall(pbx);else if(call!=null)sdk.webRTC().takeCall(call,false,false);
-        }catch(Throwable e){event.accept("Impossible de décrocher");}
     }
     void end(){
         if(trial.armed)trial.disarm();
         if(inCall||attempt||trial.engaged)stopLeg("Arrêt demandé");
     }
     void stopLeg(String why){
+        if(echoRun!=null){echoRun.close(why,why.startsWith("Limite")&&activeAt>0);return;}
         if(!ending)event.accept(why);
         cancelClock();ending=true;planned=0;hangAt=now();
         if(TestAudio.current!=null)TestAudio.current.started=false;
@@ -244,7 +340,7 @@ final class Voice {
         event.accept((ending?"Fin demandée":"Fin distante · cause à vérifier")+(ok?" · "+duration+" ms":" · sans conversation"));
         if(trial.engaged){
             TestAudio.stop(ok);
-            relay.end(trial.key,ok,now());
+            if(!trial.echo)relay.end(trial.key,ok,now());
             event.accept("Bilan "+trial.key+" · "+(ok?"conversation "+duration+" ms":"échec")+" · MOS ALE "+(mos.isEmpty()?"indisponible":mos));
             trial.finish(ok,ending,now());
             if(!trial.armed)event.accept(trial.info().replace('\n',' '));
@@ -274,12 +370,18 @@ final class Voice {
                 relay.tick(now(),ready&&foreground&&relay.api!=null);
             }
             if(trial.armed&&(!ready||!foreground||!measuring))abort();
-            if(!ready&&!inCall&&!attempt)return;
+            if(!ready&&!inCall&&!attempt&&!TestAudio.silenceTail)return;
             WebRTC rtc=sdk.webRTC();
             var cps=rtc.getCalls();
             pbx=null;
             try {var sessions=sdk.telephony().getCallSessionsToDisplay().getSessionsToDisplay();
                 if(sessions.length>0)pbx=sessions[0];} catch(Exception ignored){}
+            if(echoRun!=null){echoRun.poll(rtc,cps,pbx!=null);return;}
+            // A delayed echo must never become an ordinary or a paired call.
+            for(WebRTCCall c:cps)if(c.isEchoTestCall()){
+                rtc.hangupCall(c);return;
+            }
+            TestAudio.silenceTail=false;
             call=pbx==null?null:pbx.getWebRTCCall();
             if(call==null&&!cps.isEmpty())call=cps.get(0);
             if(trial.engaged&&!trial.sid.isEmpty()){
@@ -320,13 +422,22 @@ final class Voice {
                 if(a==null||!a.accepted||a.invalid||a.emitted==0){trial.disarm();TestAudio.stop(false);stopLeg("Pilote audio absent · vérifier les deux V2");}
             }
             schedule();
+            if(echoRun!=null)return;
             state=incoming?"Appel entrant":active?"En communication":inCall?(st==null?"Établissement":st.name()):attempt?"Numérotation":"En attente";
             if(!state.equals(previous)){if(!previous.isEmpty())event.accept(state);previous=state;}
             if(call==null||!active)return;
+            sampleStats(rtc);
+        }catch(Throwable e){
+            warning="ALE · "+e.getClass().getSimpleName();
+            if(echoRun!=null)echoRun.close(warning,false);
+        }
+    }
+    private void sampleStats(WebRTC rtc){
+        try{
             var s=rtc.getCallStatistics();
             if(s!=null&&s.getNumberOfStats()>0){
                 sdkCount=s.getNumberOfStats();codec=s.getAudioCodecName();
-                mos=num(s.getMeanMOS(),2);rtt=num(s.getMeanRTT(),0);
+                String score=networkMos(s.getMeanMOS());if(!score.isEmpty())mos=score;rtt=num(s.getMeanRTT(),0);
                 buffer=num(s.getMeanJitter(),1);
                 if(lastRaw==0){received=num(s.getAudioPacketsReceived(),0);lost=num(s.getAudioPacketsLost(),0);discard=num(s.getAudioPacketsDiscarded(),0);}
                 quality=call.getCallQuality().getAudioQuality().name();

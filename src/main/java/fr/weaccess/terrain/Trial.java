@@ -28,7 +28,15 @@ final class Trial {
         return label(code,parts[1],Integer.parseInt(parts[2])).equals(subject);
     }
     static String id(){return UUID.randomUUID().toString().replace("-","").substring(0,12);}
-    boolean armed,station,engaged,onPlan;
+    boolean armed,station,engaged,onPlan,echo;
+    void startEcho(boolean plan,int total,int interval,short[] ref,long now){
+        if(total<1||total>100||interval<5||interval>300||ref==null||ref.length==0)
+            throw new IllegalArgumentException();
+        echo=true;onPlan=plan;station=false;armed=true;engaged=false;
+        this.total=total;limit=20;this.interval=interval;reference=ref;
+        key=sid=peer=target=code="";next=now;expires=now+7200000L;
+        dialed=picked=failures=early=0;
+    }
     String peer="",code="",target="",key="",sid="";
     long next,expires;
     int total,limit,interval,dialed,picked,early,failures;
@@ -36,7 +44,7 @@ final class Trial {
     final Set<String> used=new HashSet<>();
     void start(boolean fixed,String target,String peer,String code,int total,int limit,int interval,short[] ref,long now){
         if(!code.matches("[0-9]{6}")||peer==null||peer.isEmpty()||total<1||total>100||limit<30||limit>60||interval<5||interval>300)throw new IllegalArgumentException();
-        this.target=target;this.peer=peer;this.code=code;this.total=total;this.interval=interval;this.limit=limit;
+        echo=false;this.target=target;this.peer=peer;this.code=code;this.total=total;this.interval=interval;this.limit=limit;
         onPlan=false;reference=ref;armed=true;station=fixed;engaged=false;next=now;expires=now+7200000L;
         key=sid="";dialed=picked=failures=early=0;
     }
@@ -51,6 +59,6 @@ final class Trial {
     String info(){
         if(total==0)return "Deux Android · appairage par code";
         String status=armed?(station?"Station en écoute":engaged?"Test terrain":onPlan?"Prêt sur le plan":"Prochain test dans "+Math.max(0,(next-Voice.now()+999)/1000)+" s"):"Série terminée";
-        return status+"   ·   "+dialed+" / "+total+"\n"+picked+" décrochés   ·   "+failures+" échecs   ·   "+early+" fins distantes";
+        return (echo?"Écho ALE · ":"")+status+"   ·   "+dialed+" / "+total+"\n"+picked+" décrochés   ·   "+failures+" échecs   ·   "+early+" fins distantes";
     }
 }

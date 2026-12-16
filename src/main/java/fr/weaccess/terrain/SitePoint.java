@@ -48,13 +48,14 @@ final class SitePoint {
     final String key,when;
     final long start;
     final double[] down={Double.NaN,Double.NaN,Double.NaN},up=down.clone();
+    final EchoMetrics metrics=new EchoMetrics();
     String source="";
     String last="",state="Appel en cours",ale="";
     boolean finished,scored,connected,interrupted;
     long talkMs,closed,activeAt;
     Reading spot;
     SitePoint(int no,float x,float y,String id,String stamp,long started){
-        number=no;pin=new float[]{x,y,0,Float.NaN,Float.NaN};key=id;when=stamp;start=started;
+        number=no;pin=new float[]{x,y,0,Float.NaN,Float.NaN,Float.NaN,Float.NaN};key=id;when=stamp;start=started;
     }
     static String fmt(double v){return Double.isFinite(v)?Voice.num(v,2):"";}
     static String median(double[] a){
@@ -69,11 +70,14 @@ final class SitePoint {
         return fmt(Math.min(Double.parseDouble(desc()),Double.parseDouble(mont())));
     }
     void updatePin(){
+        pin[5]=ale.isEmpty()?Float.NaN:Float.parseFloat(ale);
+        pin[6]=metrics.round.isEmpty()?Float.NaN:Float.parseFloat(metrics.round);
         String d=desc(),u=mont();
         pin[3]=d.isEmpty()?Float.NaN:Float.parseFloat(d);
         pin[4]=u.isEmpty()?Float.NaN:Float.parseFloat(u);
     }
     boolean apply(double[] data,String origin){
+        if(metrics.echo)return false;
         if(count(up)>0&&count(data)<=count(up))return false;
         if(origin.equals(source)&&Arrays.equals(data,up))return false;
         System.arraycopy(data,0,up,0,3);source=origin;updatePin();return true;
@@ -92,6 +96,7 @@ final class SitePoint {
     void sample(Radio radio,Voice v,long now){
         if(finished)return;
         if(!v.trial.engaged||!key.equals(v.trial.key))return;
+        metrics.sample(v);
         if(v.active){
             connected=true;activeAt=v.activeAt;
             if(!v.mos.isEmpty())ale=v.mos;
@@ -116,6 +121,11 @@ final class SitePoint {
         Cell c=main();if(c!=null&&!c.power.isEmpty())pin[2]=(float)LocalScore.median(c.power);
     }
     void finishScore(File dir){
+        if(metrics.echo){
+            metrics.read(dir,key);scored=true;updatePin();
+            if(!state.equals("Interrompu")&&connected)state=!metrics.round.isEmpty()?"Écho mesuré":!ale.isEmpty()?"ALE seul":"Sans note";
+            return;
+        }
         File f=new File(dir,key+"_desc.scores");
         if(f.isFile())try(BufferedReader br=new BufferedReader(new InputStreamReader(new FileInputStream(f),StandardCharsets.UTF_8))){
             String line;while((line=br.readLine())!=null)parse(line,key,"desc",down);
@@ -165,7 +175,8 @@ final class SitePoint {
     String summary(){
         Cell c=main();
         String score="MOS ↓ "+val(desc(),"")+"   ↑ "+val(mont(),"")+"   Min "+val(minimum(),"");
-        if(desc().isEmpty())score+="\n"+state;
+        if(metrics.echo)score=metrics.notes()+"\n"+metrics.network();
+        else if(desc().isEmpty())score+="\n"+state;
         return "P"+number+"   ·   "+score+"\n"+(c==null?"Cellule indisponible":c.first.label()+"   ·   "+val(c.p()," dBm"))+
             "   ·   "+nearby.size()+" voisines";
     }
@@ -177,14 +188,14 @@ final class SitePoint {
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("dossier");
         String cols="plmn;tac;eci;pci;earfcn;bande;rsrp_med_dbm;rsrp_min_dbm;rsrq_med_db;rssnr_med_db;releves";
         try(Writer p=out(dir,"points.csv");Writer c=out(dir,"cellules.csv")){
-            p.write("\ufeffpoint;essai;temps_session;X_pct;Y_pct;etat;conversation_ms;route;mos_desc;phrases_desc;mos_mont;phrases_mont;desc_1;desc_2;desc_3;mont_1;mont_2;mont_3;mos_ale;source_radio;"+cols+";succession_pci;nb_voisines;mos_min;source_mont\n");
+            p.write("\ufeffpoint;essai;temps_session;X_pct;Y_pct;etat;conversation_ms;route;mos_desc;phrases_desc;mos_mont;phrases_mont;desc_1;desc_2;desc_3;mont_1;mont_2;mont_3;mos_ale;source_radio;"+cols+";succession_pci;nb_voisines;mos_min;source_mont;"+EchoMetrics.HEADER+"\n");
             c.write("\ufeffpoint;essai;role;"+cols+";rsrp_max_dbm\n");
             for(SitePoint a:points){
                 Cell best=a.main();
                 String key=a.number+";"+a.key+";";
                 String src=best==null?"absent":a.serving.isEmpty()?"au toucher":"pendant appel";
                 p.write(key+String.join(";",a.when,a.xy(),a.state,""+a.talkMs,a.route(),a.desc(),""+count(a.down),a.mont(),""+count(a.up),
-                    clips(a.down),clips(a.up),a.ale,src,best==null?";;;;;;;;;;":best.csv(),a.chain(),""+a.nearby.size(),a.minimum(),a.source)+"\n");
+                    clips(a.down),clips(a.up),a.ale,src,best==null?";;;;;;;;;;":best.csv(),a.chain(),""+a.nearby.size(),a.minimum(),a.source,a.metrics.csv())+"\n");
                 if(a.serving.isEmpty()&&best!=null)writeCell(c,key,"au toucher",best);
                 for(Cell x:a.serving.values())writeCell(c,key,x==best?"principale":"servante",x);
                 for(Cell x:a.neighbors())writeCell(c,key,"voisine",x);

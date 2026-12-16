@@ -39,7 +39,7 @@ final class Survey {
         if(LocalScore.jobs.get()!=0){return;}
         a.finishScore(directory());
         pending=null;
-        event("P"+a.number+" · "+a.key+" · "+a.state+" · MOS desc. "+val(a.desc(),""));
+        event("P"+a.number+" · "+a.key+" · "+a.state+(a.metrics.echo?" · "+a.metrics.notes():" · MOS desc. "+val(a.desc(),"")));
     }
     final ArrayList<String> events=new ArrayList<>();
     final ArrayDeque<Integer> graph=new ArrayDeque<>();
@@ -106,7 +106,7 @@ final class Survey {
             v.active?v.received:"",v.active?v.lost:"",v.active?v.discard:"",raw?v.pctLost:"",raw?v.samples:"",raw?v.concealed:"",raw?v.deltaConceal:"",raw?v.cuts:"",raw?v.gapMs:"",age>=0&&v.active?""+age:""};
         lastData=String.join(";",data);extraRadio=String.join(";",r.rssi,r.cqi,r.ta);
         geo=gps==null?";;;":gps.getLatitude()+";"+gps.getLongitude()+";"+gps.getAccuracy()+";"+(Voice.now()-gps.getElapsedRealtimeNanos()/1000000);
-        statsId=(v.active&&v.sdkCount>0?""+v.sdkCount:"")+";"+(v.trial.engaged?v.trial.key+";"+(v.trial.station?"station":"terrain")+";"+(v.activeAt>0?""+(Voice.now()-v.activeAt):""):";;");
+        statsId=(v.active&&v.sdkCount>0?""+v.sdkCount:"")+";"+(v.trial.engaged?v.trial.key+";"+(v.trial.echo?"echo":v.trial.station?"station":"terrain")+";"+(v.activeAt>0?""+(Voice.now()-v.activeAt):""):";;");
         settle(v,r,false);
         walk.tick(this,r,v,Voice.now());
         SitePoint a=pending;
@@ -137,6 +137,9 @@ final class Survey {
     String mapSummary(){
         int down=0,up=0,both=0;
         for(SitePoint a:sites){if(SitePoint.count(a.down)>0)down++;if(SitePoint.count(a.up)>0)up++;if(SitePoint.count(a.down)>0&&SitePoint.count(a.up)>0)both++;}
+        int echoes=0,ar=0,ale=0;
+        for(SitePoint a:sites)if(a.metrics.echo){echoes++;if(!a.metrics.round.isEmpty())ar++;if(!a.ale.isEmpty())ale++;}
+        if(echoes>0)return "Écho ALE "+ale+"/"+echoes+"   ·   ViSQOL A/R "+ar+"/"+echoes+"   ·   Appairés ↓ "+down+" ↑ "+up;
         return "Descendant  "+down+"/"+sites.size()+"     ·     Montant  "+up+"/"+sites.size()+"     ·     Deux sens  "+both+"/"+sites.size();
     }
     String coverage(){return fresh==0?"—":Voice.num(100d*good/fresh,1)+" %";}

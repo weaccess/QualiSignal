@@ -9,10 +9,11 @@ final class Plot extends View {
     Survey data;
     Bitmap image;
     boolean floor,moved,walking;
-    static final int DOWN=0,UP=1,MIN=2,RSRP=3;
+    static final int DOWN=0,UP=1,MIN=2,RSRP=3,ALE=4,ECHO=5;
     int layer=DOWN;
     static float score(float[] p,int layer){
         float down=p.length>3?p[3]:Float.NaN,up=p.length>4?p[4]:Float.NaN;
+        if(layer==ALE||layer==ECHO)return p.length>layer+1?p[layer+1]:Float.NaN;
         return layer==DOWN?down:layer==UP?up:Math.min(down,up);
     }
     float zoom=1,shiftX,shiftY,prevX,prevY;

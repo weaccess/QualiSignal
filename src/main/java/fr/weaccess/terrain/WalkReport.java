@@ -124,12 +124,12 @@ final class WalkReport {
         List<Leg> legs=new ArrayList<>(w.calls.values());
         for(int i=0;i<legs.size();i+=16){
             c=doc.page();frame(c,s,"Appels Rainbow pendant la marche",pg++,total);
-            int[] pos={43,117,219,303,365,426,487};
-            line(c,new String[]{"Début","Essai","État","Voix (s)","Trans.","MOS ↓","MOS ↑"},pos,144,-1);
+            int[] pos={41,100,191,264,316,357,404,454,503};
+            line(c,new String[]{"Début","Essai","État","Voix (s)","Cell.","↓","↑","ALE","A/R"},pos,144,-1);
             for(int j=0;j<16&&i+j<legs.size();j++){
-                Leg l=legs.get(i+j);line(c,new String[]{fmt(l.start-w.start),l.key,l.state(),l.active>0&&l.end>0?Voice.num((l.end-l.active)/1000d,1):"—",""+l.transitions,PlanReport.show(l.desc()),PlanReport.show(l.mont())},pos,172+28*j,j);
+                Leg l=legs.get(i+j);line(c,new String[]{fmt(l.start-w.start),l.key,l.metrics.echo?"Écho "+(l.active>0?"OK":"KO"):l.state(),l.active>0&&l.end>0?Voice.num((l.end-l.active)/1000d,1):"—",""+l.transitions,PlanReport.show(l.desc()),PlanReport.show(l.mont()),PlanReport.show(l.metrics.ale),PlanReport.show(l.metrics.round)},pos,172+28*j,j);
             }
-            c.drawText("Le MOS ViSQOL est la médiane des phrases exploitables de l’appel dans chaque sens.",36,676,small);
+            c.drawText("ALE = MOS réseau estimé. A/R = ViSQOL aller-retour. ↓ et ↑ = ViSQOL appairé. Cell. = transitions.",36,676,small);
             c.drawText("Chaque appel peut traverser plusieurs cellules. Les repères ne reçoivent pas de MOS individuel.",36,694,small);
             c.drawText("Les pauses entre appels sont exclues du décompte des transitions en communication.",36,712,small);doc.finishPage();
         }

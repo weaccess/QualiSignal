@@ -108,6 +108,50 @@ final class LocalScore {
             }finally{jobs.decrementAndGet();}
         });
     }
+    // A round trip is never a substitute for either direction of a paired test.
+    static Speech.Result matchEcho(TestAudio a,Speech engine){
+        Speech.Result r=new Speech.Result();
+        if(a.emitted<32000+a.phrase.length)r.reason="émission incomplète";
+        else if(a.received==0)r.reason="aucun PCM reçu";
+        else if(!a.accepted)r.reason="pilote absent ou piste muette";
+        else if(a.invalid)r.reason="format audio variable";
+        else if(a.received<32000+a.phrase.length)r.reason="retour trop court";
+        else {
+            double[] x=Speech.pcm(a.incoming,a.received);
+            // Reject accidental envelope matches and incomplete fragments before inference.
+            int k=Speech.locate(x,engine.ref,.24);
+            if(k<24000||k>60800||k+engine.ref.length>x.length)r.reason="phrase non corrélée";
+            else {
+                double[] y=Arrays.copyOfRange(x,k,k+engine.ref.length);
+                if(Speech.power(y)<1e-8*y.length)r.reason="silence";
+                else if(Speech.locate(Speech.blocks(y),Speech.blocks(engine.ref),.55)!=0)
+                    r.reason="enveloppe non corrélée";
+                else {r.start=k;r.features=engine.features(y);}
+            }
+        }
+        return r;
+    }
+    static void echo(Context app,TestAudio a,boolean keep){
+        jobs.incrementAndGet();
+        status="Analyse de l’écho";detail=a.key;TestAudio.last="Vérification du retour";
+        queue.execute(()->{
+            Speech.Result r=new Speech.Result();
+            try{
+                if(!keep)r.reason="essai interrompu";
+                else {
+                    r=matchEcho(a,engine(app,false)); // mont.pcm is sent AND received
+                    if(r.features!=null){load(app);r.mos=score(r.features);}
+                }
+            }catch(Exception|LinkageError|OutOfMemoryError problem){r.reason="calcul indisponible";}
+            try{
+                String msg=Double.isFinite(r.mos)?fmt(r.mos)+" / 5":"non noté · "+r.reason;
+                status="ViSQOL aller-retour · "+msg;TestAudio.last=status;
+                detail=a.key+" · TX "+a.emitted+" / RX "+a.received+" échantillons";
+                save(a.root,a.key,"echo",row(a.key,"echo",1,r));
+            }catch(IOException e){detail="Écriture du résultat impossible";}
+            finally{jobs.decrementAndGet();}
+        });
+    }
     static String row(String key,String dir,int i,Speech.Result r){
         return key+";"+dir+";"+i+";"+(r.start<0?"":String.format(Locale.US,"%.3f",r.start/16000.))+";"+
             (Double.isFinite(r.mos)?String.format(Locale.US,"%.3f",r.mos):"")+";"+r.reason+"\n";
@@ -119,7 +163,7 @@ final class LocalScore {
         if(!tmp.renameTo(out))throw new IOException("rename");
     }
     static File[] files(File dir){
-        File[] list=dir.listFiles((d,n)->n.matches("[a-f0-9]{12}_(desc|mont)[.]scores"));
+        File[] list=dir.listFiles((d,n)->n.matches("[a-f0-9]{12}_(desc|mont|echo)[.]scores"));
         if(list==null)return new File[0];
         Arrays.sort(list,Comparator.comparingLong(File::lastModified).reversed());
         return list;
@@ -136,6 +180,7 @@ final class LocalScore {
         StringBuilder text=new StringBuilder();
         int n=0;
         for(File f:files(dir)){
+            boolean echo=f.getName().endsWith("_echo.scores");
             boolean mobile=f.getName().endsWith("_desc.scores");
             List<Double> values=new ArrayList<>();
             StringBuilder desc=new StringBuilder();
@@ -148,9 +193,9 @@ final class LocalScore {
                     desc.append(a[4].isEmpty()?a[5]:fmt(Double.parseDouble(a[4])));
                 }
             }
-            (mobile?down:up).addAll(values);n++;
-            text.append("\n\n").append(f.getName(),0,12).append("  ·  ").append(label(mobile))
-              .append("\nMédiane ").append(fmt(median(values))).append("   ·   ").append(values.size()).append("/3\n").append(desc);
+            if(!echo)(mobile?down:up).addAll(values);n++;
+            text.append("\n\n").append(f.getName(),0,12).append("  ·  ").append(echo?"Aller-retour":label(mobile))
+              .append("\nMédiane ").append(fmt(median(values))).append("   ·   ").append(values.size()).append(echo?"/1\n":"/3\n").append(desc);
         }
         if(n==0)return "Aucun calcul enregistré pour cette session.";
         return "Médianes des phrases évaluées"+(down.isEmpty()?"":"\nDescendant   "+fmt(median(down))+"   ·   "+down.size()+" phrases")

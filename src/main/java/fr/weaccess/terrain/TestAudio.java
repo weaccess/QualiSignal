@@ -16,11 +16,11 @@ public final class TestAudio {
     static volatile Context scoringContext;
     static final ExecutorService disk=Executors.newSingleThreadExecutor();
     static final AtomicInteger writes=new AtomicInteger();
-    static volatile boolean txInstalled,rxInstalled;
+    static volatile boolean txInstalled,rxInstalled,silenceTail;
     static volatile String last="";
     final String key,dir;
     final short[] phrase;
-    final boolean mobile;
+    final boolean mobile,echo;
     final File root;
     final short[] incoming=new short[16000*61];
     volatile boolean started,accepted,invalid;
@@ -39,8 +39,12 @@ public final class TestAudio {
         return clip;
     }
     TestAudio(File root,String key,boolean mobile,short[] phrase){
+        this(root,key,mobile,phrase,false);
+    }
+    TestAudio(File root,String key,boolean mobile,short[] phrase,boolean echo){
+        this.echo=echo;
         this.root=root;this.key=key;this.mobile=mobile;this.phrase=phrase;
-        dir=mobile?"desc":"mont";
+        dir=echo?"echo":mobile?"desc":"mont";
         if(!key.matches("[a-f0-9]{12}"))throw new IllegalArgumentException();
     }
     static void arm(TestAudio a){last="Attente du média";current=a;}
@@ -49,6 +53,11 @@ public final class TestAudio {
         TestAudio a=current;current=null;
         if(a==null)return;
         a.started=false;
+        if(a.echo){
+            // Never store or export a recording from an echo call.
+            LocalScore.echo(scoringContext,a,keep);
+            return;
+        }
         if(!keep||a.invalid||!a.accepted||a.received<16000*5){
             if(scoringContext!=null){
                 LocalScore.status=LocalScore.label(a.mobile)+" · aucune note";
@@ -71,6 +80,7 @@ public final class TestAudio {
             long result=other==null?0:other.onBuffer(b,fmt,ch,rate,n,t);
             TestAudio a=current;
             if(a!=null)a.send(b,fmt,ch,rate,n);
+            else if(silenceTail)for(int i=0;i<Math.min(n,b.limit());i++)b.put(i,(byte)0);
             return result;
         };
     }
@@ -93,13 +103,13 @@ public final class TestAudio {
         emitted=(int)(txFrames*16000/rate);
     }
     short signal(int p,long rem,int rate){
-        int u=p-16000;
+        int u=p-(echo?6400:16000);
         if(u>=0&&u<4*3200){
             int f=pilot[u/3200]+(mobile?160:0);
             double env=Math.min(1,Math.min(u%3200,3199-u%3200)/100.0);
             return (short)(5400*env*Math.sin(2*Math.PI*f*(p+rem/(double)rate)/16000));
         }
-        int rel=p-(mobile?13:4)*16000;
+        int rel=p-(echo?2:mobile?13:4)*16000;
         if(rel<0||rel>=54*16000)return 0;
         int k=rel%(18*16000);
         if(k>=phrase.length-1)return 0;
@@ -115,7 +125,7 @@ public final class TestAudio {
     }
     void marker(int pos){
         if(accepted||pos>16000*5)return;
-        int freq=pilot[step]+(mobile?0:160);
+        int freq=pilot[step]+(echo||!mobile?160:0);
         double energy=1;
         for(int i=pos-160;i<pos;i++){double x=incoming[i];energy+=x*x;}
         if(energy>160*35*35&&power(pos,freq)>0.21*160*energy){
@@ -135,7 +145,7 @@ public final class TestAudio {
             if(count<target){
                 short sample=(short)(acc/weight);weight=acc=0;
                 while(count<target&&count<incoming.length){
-                    if(!accepted&&count>=80000){invalid=true;return;}
+                    if(!accepted&&count>=80000){received=count;invalid=true;return;}
                     incoming[count++]=sample;
                     if(count%160==0)marker(count);
                 }

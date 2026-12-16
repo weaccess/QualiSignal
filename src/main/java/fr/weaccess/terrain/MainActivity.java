@@ -29,12 +29,12 @@ public class MainActivity extends Activity {
     boolean visible,reporting,stopPending,loadingScores;
     TextView planArm;
     int layer=Plot.DOWN;
-    final TextView[] layers=new TextView[4];
+    final TextView[] layers=new TextView[6];
     void selectLayer(int which){
         layer=which;
         if(plan==null)return;
         plan.layer=which;
-        for(int i=0;i<4;i++)if(layers[i]!=null){
+        for(int i=0;i<layers.length;i++)if(layers[i]!=null){
             layers[i].setBackground(bg(i==layer?MINT:SOFT,10));
             layers[i].setTextColor(i==layer?BG:FG);
         }
@@ -161,13 +161,13 @@ public class MainActivity extends Activity {
         if(label!=null&&!str(label).isEmpty())prefs.edit().putString("label",str(label)).apply();
         if(number!=null){target=str(number);seconds=str(duration);pbx=via.isChecked();}
     }
-    String target="",seconds="60";boolean pbx;
+    String stationTarget="",target="",seconds="60";boolean pbx;
     void selectServer(Environment server){
         if(voice.environment()==server)return;
         if(!voice.select(server))return;
         if(number!=null)number.setText("");
         if(via!=null)via.setChecked(false);
-        target="";pbx=false;show(1);
+        stationTarget=target="";pbx=false;show(1);
     }
     void show(int n){
         saveFields();label=number=duration=null;gps=null;page=n;body.removeAllViews();fields.clear();plan=chart=null;
@@ -199,6 +199,10 @@ public class MainActivity extends Activity {
             field("connection",18,FG);field("call",14,MINT);
             pair("Connexion",this::login,"Déconnexion",()->voice.logout());
             pair("Code MFA",this::mfa,"Oublier les accès",this::forget);
+            card("Écho ALE  /  Un téléphone");
+            pair("Test autonome",()->echoSetup(false),"Arrêter",()->{voice.abort();refresh();});
+            field("echoResult",15,MINT);
+            text("MOS réseau estimé et ViSQOL aller-retour expérimental. Accès selon le compte. Pour un point, utiliser Plan.");
             card("ViSQOL  /  Deux terminaux");
             field("series",15,FG);field("relay",13,FG);field("pilot",13,MINT);
             pair("Terrain",()->setup(false),"Station fixe",()->setup(true));
@@ -209,13 +213,15 @@ public class MainActivity extends Activity {
             text("Médiane des phrases reçues. Descendant sur Terrain, montant sur la station. Les tirets signalent une phrase non notée.");
             pair("Autotest",this::selfCheck,"Historique",this::scores);
             field("diagnostic",13,DIM);
-            card("Appel simple  /  sans capture");
-            via=new Switch(this);via.setText("Appel via le PBX");via.setTextColor(FG);via.setTextSize(15);via.setChecked(pbx);via.setEnabled(!sandbox);via.setText(sandbox?"PBX indisponible en Sandbox":"Appel via le PBX");via.setAlpha(sandbox?0.65f:1f);add(via,13);
-            number=input(pbx?"Poste interne de test":"E-mail du contact Rainbow",target,false);add(number,9);
-            via.setOnCheckedChangeListener((b,x)->{number.setText("");number.setHint(x?"Poste interne de test":"E-mail du contact Rainbow");});
-            text("Limite totale · 10 à 60 s, sonnerie comprise");duration=input("Durée en secondes",seconds,false);duration.setInputType(InputType.TYPE_CLASS_NUMBER);add(duration,5);
-            add(button("Appeler la cible de test",this::dial,MINT),10);pair("Décrocher",()->voice.answer(),"Raccrocher",()->voice.end());
-            text("Appels avec le compte de test connecté ici. Garder l’écran ouvert. Vérifier la route audio et les droits PBX.");
+            card("Passerelle PBX  /  Production");
+            via=new Switch(this);via.setTextColor(FG);via.setTextSize(15);via.setChecked(pbx);via.setEnabled(!sandbox);
+            via.setText(sandbox?"PBX indisponible en Sandbox":"Poste à réponse automatique");add(via,10);
+            number=input("Poste interne de test",target,false);number.setEnabled(pbx);add(number,9);
+            via.setOnCheckedChangeListener((b,x)->{number.setText("");number.setEnabled(x);});
+            text("Poste d’écho ou serveur vocal configuré sur le PBX. Limite de 10 à 60 s, sonnerie comprise.");
+            duration=input("Durée en secondes",seconds,false);duration.setInputType(InputType.TYPE_CLASS_NUMBER);add(duration,5);
+            pair("Test PBX",this::dial,"Raccrocher",()->voice.end());
+            if(sandbox)box.setVisibility(View.GONE);
             card("Qualité de réception");field("scope",13,DIM);metric("MOS ALE moy.","mos","Codec","codec","Qualité","quality");
             metric("RTT RTCP · ms","rawRtt","Gigue RTP · ms","jitter");metric("Pertes RX · %","loss","Masquage · %","plc");
             metric("Reçus","rx","Perdus","lost","Rejetés","discard");metric("Coupures","cuts","Cumul · ms","gap");
@@ -232,8 +238,9 @@ public class MainActivity extends Activity {
             plan=new Plot(this,true);plan.data=survey;plan.image=image;plan.tap=this::tapPlan;
             if(image!=null){
                 LinearLayout modes=row();
-                String[] choices={"MOS ↓","MOS ↑","Min","RSRP"};
-                for(int i=0;i<4;i++){
+                String[] choices={"MOS ↓","MOS ↑","Min","RSRP","ALE estimé","ViSQOL A/R"};
+                for(int i=0;i<choices.length;i++){
+                    if(i==4){add(modes,9);modes=row();}
                     int k=i;
                     TextView b=button(choices[i],()->{selectLayer(k);refresh();},SOFT);
                     b.setTextSize(13);layers[i]=b;modes.addView(b,equal(42));
@@ -248,7 +255,7 @@ public class MainActivity extends Activity {
                 pair("Détail des points",this::pointDetails,"Recentrer",()->plan.resetZoom());
                 if(bench.auto())text("Un appui lance le test réseau. Avec la voix armée, rester sur place après l’appel jusqu’à la fin du débit.");
                 else text("Pincer pour zoomer. Rester au même endroit jusqu’au raccrochage. Hors mode appel, un toucher pose un repère radio.");
-            }else text("Importer une image JPG ou PNG puis démarrer la mesure. Configurer la station avant le premier appel.");
+            }else text("Importer une image JPG ou PNG puis démarrer la mesure. Choisir ensuite Écho ALE ou Station appairée.");
             card("Dernier emplacement");field("mapResults",14,FG);
             field("counts",13,DIM);if(bench.auto()||!survey.net.runs.isEmpty())field("netLast",14,FG);
             break;
@@ -270,7 +277,7 @@ public class MainActivity extends Activity {
                 add(button("Importer le ZIP de la station",this::importStation,SOFT),8);
                 text("Secours si un retour Rainbow manque. Importer le ZIP après arrêt, avant de changer de parcours.");
             }
-            add(button("Exporter la session ZIP · audio inclus",()->choose("zip"),MINT),12);
+            add(button("Exporter ZIP · audio des appels appairés",()->choose("zip"),MINT),12);
             pair("Exporter CSV",()->choose("csv"),"Exporter PDF",()->choose("pdf"));text("Les sessions restent sur ce téléphone. Arrêter la mesure pour créer le PDF et exporter le CSV complet.");
             card("Journal • 80 dernières entrées");field("events",13,FG);
             card("À propos");text("Weaccess Terrain • V"+BuildConfig.VERSION_NAME+" • Mesures en premier plan. Pas d’accès aux statistiques du client Rainbow officiel. Les colonnes vides indiquent une donnée indisponible.");break;
@@ -283,7 +290,7 @@ public class MainActivity extends Activity {
         boolean run=s.running();clock.setText(s.now());clock.setTextColor(run?MINT:FG);
         String net=r.route.isEmpty()?"…":r.route;
         String t=run?"●  Mesure":s.file==null?"Prêt":"Terminée";
-        if(v.trial.armed)t=v.trial.station?"● Station":"● Terrain";
+        if(v.trial.armed)t=v.trial.echo?"● Écho":v.trial.station?"● Station":"● Terrain";
         status.setText(t+"    /    "+net+"    /    "+(v.inCall?v.state:r.status));
         status.setTextColor(v.incoming?ORANGE:run?MINT:DIM);
         toggle.setText(run?"Arrêter":"Démarrer");toggle.setBackground(bg(run?RED:MINT,12));
@@ -307,6 +314,7 @@ public class MainActivity extends Activity {
             set("gps",fix==null?(gps.isChecked()?(run?"Recherche GPS…":"GPS au démarrage"):"Position non enregistrée"):Voice.num(fix.getLatitude(),5)+"    "+Voice.num(fix.getLongitude(),5)+"   ± "+Math.round(fix.getAccuracy())+" m");
         }else if(page==1){
             set("series",v.trial.info());
+            set("echoResult",v.trial.echo?v.trial.info()+"\nMOS réseau "+val(v.mos)+" · "+LocalScore.status:"Disponible après connexion et démarrage de la mesure");
             set("pilot",TestAudio.last.isEmpty()?"Limite de 60 s · sonnerie comprise":TestAudio.last);
             set("connection",v.account);set("call",v.state+"  "+(v.inCall?v.path:"")+(v.activeAt>0?"  "+Survey.fmt(Voice.now()-v.activeAt):"")+v.countdown());
             set("scope",v.active?"Appel en cours":v.sdkCount>0||v.lastRaw>0?"Dernier appel mesuré":"Aucune mesure WebRTC");
@@ -328,7 +336,7 @@ public class MainActivity extends Activity {
             else if(run&&bench.auto()&&!map&&!v.trial.armed&&s.pending==null)mode="Touchez un point pour tester le réseau";
             set("mode",mode);
             set("points",s.points.size()+" repères   ·   PCI "+val(r.pci)+"   ·   "+val(r.rsrp)+" dBm");
-            String title=layer==Plot.DOWN?"Descendant":layer==Plot.UP?"Montant":layer==Plot.MIN?"Minimum des deux sens":"RSRP";
+            String title=layer==Plot.ALE?"MOS réseau estimé":layer==Plot.ECHO?"ViSQOL aller-retour":layer==Plot.DOWN?"Descendant":layer==Plot.UP?"Montant":layer==Plot.MIN?"Minimum des deux sens":"RSRP";
             set("legend",layer!=Plot.RSRP?title+"    •    Vert ≥ 4    Orange ≥ 3,5    Rouge < 3,5"+(layer==Plot.MIN?"\nGris si un sens manque":""):
                 "RSRP   Vert ≥ −95   ·   Orange ≥ −105   ·   Rouge < −105 dBm");
             SitePoint recent=s.sites.isEmpty()?null:s.sites.get(s.sites.size()-1);
@@ -370,10 +378,10 @@ public class MainActivity extends Activity {
     }
     void stopSurvey(){
         bench.stop();voice.abort();
-        if(survey.pending!=null||survey.walk.enabled&&(voice.trial.engaged||LocalScore.jobs.get()!=0)){
+        if(survey.pending!=null||voice.trial.engaged||LocalScore.jobs.get()!=0){
             stopPending=true;toast("Clôture après la fin de l’appel et du calcul");return;
         }
-        stopPending=false;voice.measuring=false;Survey s=survey;voice.walk=null;s.walk.tick(s,radio,voice,Voice.now());s.finish();gpsUpdate();keep();
+        logEcho();stopPending=false;voice.measuring=false;Survey s=survey;voice.walk=null;s.walk.tick(s,radio,voice,Voice.now());s.finish();gpsUpdate();keep();
         report(s);
     }
     void report(Survey s){report(s,true);}
@@ -469,7 +477,7 @@ public class MainActivity extends Activity {
         }
         if(image==null){pick();return;}
         if(!survey.running()){toast("Appuyer sur Démarrer puis sur Appels sur plan");return;}
-        setup(false,true);
+        chooseVoice(true);
     }
     void tapPlan(float x,float y){
         if(!survey.running()||image==null){toast("Démarrer une mesure sur un plan");return;}
@@ -492,7 +500,7 @@ public class MainActivity extends Activity {
             if(!survey.running()){toast("Vérifier le stockage");return;}
             String key=Trial.id();
             if(survey.sites.isEmpty()&&layer==Plot.RSRP)selectLayer(Plot.DOWN);
-            SitePoint a=survey.markCall(x,y,radio,key);
+            SitePoint a=survey.markCall(x,y,radio,key);a.metrics.echo=voice.trial.echo;
             if(bench.auto())bench.start(a.number,key,a.pin,true);
             if(!voice.place(key)){a.end(Voice.now(),false);a.state="Échec du lancement";survey.settle(voice,radio,false);}
             else survey.sample(radio,voice,fix);
@@ -525,6 +533,42 @@ public class MainActivity extends Activity {
         if(survey.running()||reporting||loadingScores||voice.inCall||voice.attempt){toast("Arrêter le parcours et attendre le PDF");return;}
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE),14);
     }
+    void chooseVoice(boolean planMode){
+        new AlertDialog.Builder(this).setTitle("Choisir le trajet voix")
+            .setItems(new String[]{"Écho ALE · un téléphone","Station appairée · deux sens"},
+                (d,i)->{if(i==0)echoSetup(planMode);else setup(false,planMode);})
+            .setNegativeButton("Annuler",null).show();
+    }
+    void echoSetup(boolean planMode){
+        if(!voice.ready){login();return;}
+        if(!survey.running()){toast("Appuyer d’abord sur Démarrer");return;}
+        if(bench.run!=null||LocalScore.testing||LocalScore.jobs.get()!=0||voice.inCall||voice.attempt||voice.trial.armed||survey.pending!=null){
+            toast("Terminer le test en cours");return;
+        }
+        LinearLayout l=col();l.setPadding(dp(18),dp(10),dp(18),dp(12));
+        l.addView(txt((planMode?"Un appel par point touché.":"La série démarre immédiatement.")+
+            " Audio seul, 20 s maximum par appel. Écran actif requis. Le serveur peut refuser l’écho.",14,MINT,true));
+        EditText count=option(l,"Nombre maximal d’appels · 1 à 100",planMode?"100":walking.mode?"3":"1",true);
+        EditText gap=option(l,"Repos entre appels · 5 à 300 s","5",true);
+        l.addView(txt("Compte de test uniquement. Une phrase synthétique remplace le micro. Analyse du retour en mémoire, sans fichier audio. Le MOS réseau reste distinct de ViSQOL aller-retour.",14,FG,false));
+        CheckBox consent=new CheckBox(this);consent.setTextColor(FG);
+        consent.setText("J’autorise le test audio sur ce serveur.");l.addView(consent);
+        ScrollView sv=new ScrollView(this);sv.addView(l);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Écho · "+voice.environment().label)
+            .setView(sv).setNegativeButton("Annuler",null).setPositiveButton(planMode?"Armer":"Lancer",null).create();
+        dlg.show();
+        dlg.getButton(-1).setOnClickListener(v->{
+            if(!consent.isChecked()){toast("Autoriser le test audio");return;}
+            try{
+                int n=Integer.parseInt(str(count)),pause=Integer.parseInt(str(gap));
+                if(n<1||n>100||pause<5||pause>300)throw new NumberFormatException();
+                File out=survey.directory();
+                if(!out.isDirectory()&&!out.mkdirs()){toast("Stockage indisponible");return;}
+                voice.armEcho(this,out,planMode,n,pause);
+                if(voice.trial.armed&&voice.trial.echo){if(planMode)selectLayer(Plot.ALE);dlg.dismiss();refresh();}
+            }catch(NumberFormatException e){toast("Vérifier le nombre et le repos");}
+        });
+    }
     void setup(boolean fixed){setup(fixed,false);}
     void setup(boolean fixed,boolean onPlan){
         if(bench.run!=null){toast("Terminer le test réseau");return;}
@@ -535,7 +579,7 @@ public class MainActivity extends Activity {
         if(voice.inCall||voice.attempt||voice.trial.armed){toast("Terminer l’appel ou la série en cours");return;}
         LinearLayout l=col();l.setPadding(dp(18),dp(10),dp(18),dp(12));
         l.addView(txt(onPlan?"Chaque toucher sur le plan lancera un seul appel direct. Aucun appel au moment de l’armement.":fixed?"Décroché automatique réservé au contact et au code indiqués. Garder l’écran ouvert.":walking.mode?"La série démarre immédiatement. Chaque appui sur le plan marque votre position. Garder l’écran ouvert.":"Appels directs automatiques au seul contact indiqué. Garder l’écran ouvert.",14,MINT,true));
-        EditText peer=option(l,fixed?"E-mail du mobile autorisé":"E-mail de la station",target.contains("@")?target:"",false);
+        EditText peer=option(l,fixed?"E-mail du mobile autorisé":"E-mail de la station",stationTarget,false);
         EditText code=option(l,"Code commun de 6 chiffres","",true);
         EditText cnt=option(l,"Nombre maximal d’appels · 1 à 100",(fixed||onPlan)?"100":walking.mode?"3":"1",true);
         EditText cap=option(l,"Limite totale par appel · 30 à 60 s","60",true);
@@ -562,7 +606,7 @@ public class MainActivity extends Activity {
                 voice.arm(this,out,fixed,str(peer),str(code),n,limit,pause,send.isChecked());
                 if(voice.trial.armed)voice.relay.status=send.isChecked()?"Retour MOS ↑ activé · Rainbow":"Retour automatique désactivé · ZIP";
                 if(voice.trial.armed&&onPlan){
-                    voice.trial.onPlan=true;target=str(peer);
+                    voice.trial.onPlan=true;stationTarget=str(peer);selectLayer(Plot.DOWN);
                     event("Mode plan · un appel par point");
                 }
                 code.setText("");dlg.dismiss();refresh();
@@ -571,10 +615,11 @@ public class MainActivity extends Activity {
     }
     void dial(){
         if(bench.run!=null){toast("Terminer le test réseau");return;}
-        if(voice.trial.armed||voice.trial.engaged){toast("Désarmer la série avant un appel simple");return;}
+        if(voice.trial.armed||voice.trial.engaged){toast("Désarmer la série avant le test PBX");return;}
         saveFields();
         if(!voice.ready){login();return;}
         if(!survey.running()){toast("Démarrer d’abord une mesure");return;}
+        if(!pbx||!voice.environment().pbx()){toast("Activer le poste de test PBX en production");return;}
         int len;
         try{len=Integer.parseInt(seconds);}catch(Exception e){len=0;}
         if(len<10||len>60||target.isEmpty()){toast("Renseigner la cible et une durée de 10 à 60 s");return;}
@@ -582,7 +627,7 @@ public class MainActivity extends Activity {
         if(pbx){
             try{if(getSystemService(android.telephony.TelephonyManager.class).isEmergencyNumber(target)){toast("Numéro non autorisé pour un test");return;}}catch(Exception ignored){}
         }
-        new AlertDialog.Builder(this).setTitle((pbx?"Test PBX":"Test Rainbow")+" · "+voice.environment().label).setMessage("Appeler "+target+" pendant "+limit+" s maximum, sonnerie comprise ?\n\nAccès par défaut · "+radio.route+". Garder l’application ouverte.").setPositiveButton("Appeler",(d,w)->voice.dial(pbx,target,limit)).setNegativeButton("Annuler",null).show();
+        new AlertDialog.Builder(this).setTitle("Test PBX"+" · "+voice.environment().label).setMessage("Appeler "+target+" pendant "+limit+" s maximum, sonnerie comprise ?\n\nAccès par défaut · "+radio.route+". Garder l’application ouverte.").setPositiveButton("Appeler",(d,w)->voice.dial(true,target,limit)).setNegativeButton("Annuler",null).show();
     }
     void pick(){
         if(survey.walk.enabled&&(survey.running()||voice.relay.waiting()>0)){toast("Terminer la marche et attendre les retours MOS");return;}
@@ -693,12 +738,20 @@ public class MainActivity extends Activity {
         if(survey.running()||voice.inCall||voice.relay.waiting()>0)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
+    String lastEcho="";
+    void logEcho(){
+        Trial t=voice.trial;
+        if(!survey.running()||!t.echo||t.engaged||t.key.isEmpty()||t.key.equals(lastEcho)||LocalScore.jobs.get()!=0)return;
+        if(!new File(survey.directory(),t.key+"_echo.scores").isFile())return;
+        EchoMetrics m=new EchoMetrics();m.echo=true;m.read(survey.directory(),t.key);
+        lastEcho=t.key;survey.event("Écho "+t.key+" · ViSQOL aller-retour "+val(m.round)+" · "+m.reason);
+    }
     final Runnable tick=new Runnable(){
         public void run(){
             if(!visible&&!survey.running()&&!voice.inCall&&!voice.attempt)return;
             radio.read();voice.foreground=visible;voice.measuring=survey.running();voice.tick();survey.sample(radio,voice,fix);bench.tick();
-            applyReceived();
-            if(stopPending&&survey.pending==null&&(!survey.walk.enabled||!voice.trial.engaged&&LocalScore.jobs.get()==0))stopSurvey();
+            applyReceived();logEcho();
+            if(stopPending&&survey.pending==null&&!voice.trial.engaged&&LocalScore.jobs.get()==0)stopSurvey();
             if(!survey.error.equals(lastError)){lastError=survey.error;if(!lastError.isEmpty())toast(lastError);}
             if(visible){refresh();keep();}
             handler.postDelayed(this,500);

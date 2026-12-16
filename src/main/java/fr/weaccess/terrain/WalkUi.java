@@ -78,7 +78,7 @@ final class WalkUi {
             String cell=a.radio.reading().valid(Voice.now())?"PCI "+show(a.radio.pci)+"    ·    "+val(a.radio.rsrp," dBm"):a.radio.status;
             a.set("walkCell",(s.running()?cell+"    ·    ":"")+w.marks.size()+" repères");
             a.set("walkN",""+w.changes.size());a.set("walkActive",""+w.activeChanges);a.set("walkBack",""+w.returns);
-            a.set("walkLast",w.note);a.set("walkVoice",w.calls.size()+" appels appairés   ·   "+w.alerts.size()+" alertes de voisinage");
+            a.set("walkLast",w.note);a.set("walkVoice",w.calls.size()+" appels de test   ·   "+w.alerts.size()+" alertes de voisinage");
             a.plan.invalidate();
         }
         a.set("walkAudio","Interruptions WebRTC cumulées   "+w.audio());
@@ -87,7 +87,7 @@ final class WalkUi {
     void calls(){
         if(!a.survey.running()){a.toast("Appuyer sur Démarrer");return;}
         if(a.voice.trial.armed){a.togglePlan();return;}
-        a.setup(false,false);
+        a.chooseVoice(false);
     }
     void timeline(){
         Walk w=a.survey.walk;
@@ -116,8 +116,8 @@ final class WalkUi {
     }
     void legs(){
         Walk w=a.survey.walk;StringBuilder text=new StringBuilder();
-        for(Leg l:w.calls.values())text.append(ms(l.start-w.start)+"   ·   "+l.key+"\n"+l.state()+"   ·   "+l.transitions+" transitions\nMOS ↓ "+show(l.desc())+"    ↑ "+show(l.mont())+"\n\n");
-        message("Voix par appel",text.length()>0?text.toString():"Aucun appel appairé");
+        for(Leg l:w.calls.values())text.append(ms(l.start-w.start)+"   ·   "+l.key+"\n"+l.state()+"   ·   "+l.transitions+" transitions\n"+(l.metrics.echo?l.metrics.notes()+"\n"+l.metrics.network():"MOS ↓ "+show(l.desc())+"    ↑ "+show(l.mont()))+"\n\n");
+        message("Voix par appel",text.length()>0?text.toString():"Aucun appel de test");
     }
     void message(String title,String text){new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("Fermer",null).show();}
 }

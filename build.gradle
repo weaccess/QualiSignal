@@ -9,7 +9,7 @@ apply plugin: 'com.android.application'
 
 // The release workflow supplies the semantic version of the Git tag.
 // Keep the original Android code for local 2.6.0 builds.
-def appVersion = providers.gradleProperty('qualisignalVersion').getOrElse('2.6.0')
+def appVersion = providers.gradleProperty('qualisignalVersion').getOrElse('2.7.0')
 if (!(appVersion ==~ /(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}/)) {
     throw new GradleException('Version attendue au format X.Y.Z (0 à 999 par composant)')
 }
@@ -66,9 +66,10 @@ import org.objectweb.asm.*
 
 abstract class TerrainAudioFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
     boolean isInstrumentable(ClassData data) {
-        data.className == 'org.webrtc.audio.JavaAudioDeviceModule$Builder'
+        data.className in ['org.webrtc.audio.JavaAudioDeviceModule$Builder','com.ale.rainbowsdk.echotest.manager.EchoTestMgr']
     }
     ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        if(context.currentClassData.className.endsWith('.EchoTestMgr')) return new AudioOnlyEcho(next)
         return new TerrainAudioVisitor(next)
     }
 }
@@ -95,5 +96,36 @@ class TerrainCallback extends MethodVisitor {
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.instrumentation.transformClassesWith(TerrainAudioFactory,InstrumentationScope.ALL) { }
+    }
+}
+
+// Rainbow 2.83 automatically requests video after ten good samples. Deny only
+// that invocation, even if Android delays our timeout or the SDK cadence changes.
+class AudioOnlyEcho extends ClassVisitor {
+    int guards=0
+    AudioOnlyEcho(ClassVisitor next) { super(Opcodes.ASM9,next) }
+    @Override MethodVisitor visitMethod(int a,String n,String d,String sig,String[] ex) {
+        MethodVisitor visitor=super.visitMethod(a,n,d,sig,ex)
+        if(n!='onCallQualityChanged') return visitor
+        return new DenyEchoVideo(visitor,this)
+    }
+    @Override void visitEnd() {
+        if(guards!=1) throw new GradleException('Revalider la protection audio seule du SDK Rainbow')
+        super.visitEnd()
+    }
+}
+class DenyEchoVideo extends MethodVisitor {
+    AudioOnlyEcho parent
+    DenyEchoVideo(MethodVisitor next,AudioOnlyEcho parent) { super(Opcodes.ASM9,next);this.parent=parent }
+    @Override void visitMethodInsn(int op,String owner,String name,String desc,boolean itf) {
+        if(op==Opcodes.INVOKEINTERFACE && owner=='com/ale/rainbowsdk/webrtc/WebRTC' &&
+           name=='addVideo' && desc=='(Lcom/ale/rainbowsdk/webrtc/model/WebRTCCall;Z)Z') {
+            parent.guards++
+            super.visitInsn(Opcodes.POP2)
+            super.visitInsn(Opcodes.POP)
+            super.visitInsn(Opcodes.ICONST_0)
+            return
+        }
+        super.visitMethodInsn(op,owner,name,desc,itf)
     }
 }

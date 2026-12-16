@@ -98,6 +98,7 @@ final class Walk {
         String title(){return label(source)+"   ·   voisine "+label(neighbor)+"   +"+delta+" dB";}
     }
     static final class Leg {
+        final EchoMetrics metrics=new EchoMetrics();
         final String key;final long start;
         long active,end;
         int transitions;
@@ -108,6 +109,7 @@ final class Walk {
         String mont(){return SitePoint.median(up);}
         String state(){return end==0?"En cours":active==0?"Non établi":"Établi";}
         void read(File dir){
+            if(metrics.echo){metrics.read(dir,key);loaded=true;return;}
             for(String side:new String[]{"desc","mont"}){
                 File f=new File(dir,key+"_"+side+".scores");
                 if(!f.isFile())continue;
@@ -121,7 +123,7 @@ final class Walk {
         }
     }
     boolean apply(String key,double[] data){
-        Leg l=calls.get(key);if(l==null||SitePoint.count(l.up)>=SitePoint.count(data))return false;
+        Leg l=calls.get(key);if(l==null||l.metrics.echo||SitePoint.count(l.up)>=SitePoint.count(data))return false;
         l.up=data.clone();return true;
     }
     void mark(long now,float[] pin,Reading r,String call){
@@ -213,6 +215,7 @@ final class Walk {
         if(live!=null&&!live.key.equals(key)){live.end=now;live=null;}
         if(!key.isEmpty()){
             live=calls.computeIfAbsent(key,k->new Leg(k,now));
+            live.metrics.sample(v);
             if(v.active&&live.active==0)live.active=v.activeAt>0?v.activeAt:now;
         }
         if(LocalScore.jobs.get()==0)for(Leg l:calls.values())if(l.end>0&&!l.loaded)l.read(s.directory());
@@ -253,8 +256,8 @@ final class Walk {
             for(Alert a:alerts)w.write(String.join(";",utc(a.source.time),""+(a.source.time-start),""+(a.neighbor.time-a.since),a.source.eci,a.source.pci,a.source.freq,a.source.p,a.neighbor.pci,a.neighbor.freq,a.neighbor.p,""+a.delta)+"\n");
         }
         try(Writer w=SitePoint.out(dir,TABLES[5])){
-            w.write("\ufeffessai;utc;debut_ms;conversation_ms;etat;transitions;mos_desc;mos_mont;phrases_desc;phrases_mont\n");
-            for(Leg l:calls.values())w.write(String.join(";",l.key,utc(l.start),""+(l.start-start),l.active>0&&l.end>0?""+(l.end-l.active):"",l.state(),""+l.transitions,l.desc(),l.mont(),""+SitePoint.count(l.down),""+SitePoint.count(l.up))+"\n");
+            w.write("\ufeffessai;utc;debut_ms;conversation_ms;etat;transitions;mos_desc;mos_mont;phrases_desc;phrases_mont;mos_ale;"+EchoMetrics.HEADER+"\n");
+            for(Leg l:calls.values())w.write(String.join(";",l.key,utc(l.start),""+(l.start-start),l.active>0&&l.end>0?""+(l.end-l.active):"",l.state(),""+l.transitions,l.desc(),l.mont(),""+SitePoint.count(l.down),""+SitePoint.count(l.up),l.metrics.ale,l.metrics.csv())+"\n");
         }
     }
 }

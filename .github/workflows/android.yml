@@ -53,6 +53,13 @@ jobs:
             echo "Un tag plus récent existe déjà sur cette lignée"
             exit 1
           fi
+          # On main, validate the app being developed instead of rebuilding it
+          # with the previous release number. Tagged builds stay authoritative.
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            dev="v$(sed -n "s/^def appVersion = .*getOrElse('\([0-9.]*\)').*/\1/p" build.gradle)"
+            [[ "$dev" =~ $pattern ]] || exit 1
+            latest=$(printf '%s\n' "$latest" "$dev" | sort -V | tail -1)
+          fi
           echo "name=$(echo "$latest" | cut -c2-)" >> "$GITHUB_OUTPUT"
       - name: Préparer Java 21 et le SDK Android
         shell: bash
@@ -195,8 +202,7 @@ jobs:
           cd out
           sha256sum "$apk" > "$apk.sha256"
           cat "$apk.sha256" >> "$GITHUB_STEP_SUMMARY"
-      - name: Transmettre le paquet vérifié à la publication
-        if: github.ref_type == 'tag'
+      - name: Conserver le paquet signé et son empreinte
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-${{ github.run_id }}

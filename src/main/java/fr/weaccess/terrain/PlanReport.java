@@ -11,8 +11,13 @@ final class PlanReport {
     static final Paint dark=paint(INK,11,true),normal=paint(INK,10,false),small=paint(GRAY,10,false),
         sub=paint(GRAY,9,false),tag=paint(SEA,10,true),heading=paint(INK,19,true);
     static int groups(Survey s){return (s.sites.size()+7)/8;}
-    static int maps(Survey s){return 3*groups(s);}
-    static final String[] TITLES={"MOS descendant   /   Station vers mobile","MOS montant   /   Mobile vers station","MOS minimum   /   Les deux sens"};
+    static int[] layers(Survey s){
+        boolean echo=false,paired=false;
+        for(SitePoint p:s.sites)if(p.metrics.echo)echo=true;else paired=true;
+        return !echo?new int[]{0,1,2}:paired?new int[]{4,5,0,1,2}:new int[]{4,5};
+    }
+    static int maps(Survey s){return layers(s).length*groups(s);}
+    static final String[] TITLES={"MOS descendant   /   Station vers mobile","MOS montant   /   Mobile vers station","MOS minimum   /   Les deux sens","","MOS réseau estimé   /   Rainbow","ViSQOL aller-retour   /   Écho ALE"};
     static int pages(Survey s){return maps(s)+(s.sites.size()+3)/4;}
     static String show(String v){return val(v,"");}
     static void frame(Canvas c,Survey s,String title,int i,int total){
@@ -44,6 +49,10 @@ final class PlanReport {
         int[] cols={54,102,151,200,248,303,361,415,469,531};
         String[] headers={"Point","MOS ↓","MOS ↑","Min","PCI","EARFCN","RSRP","RSRQ","RSSNR","Vois."};
         String[] units={"","mobile","station","↓ / ↑","","","dBm","dB","dB","LTE"};
+        if(layer>=Plot.ALE){
+            headers[1]="ALE";headers[2]="A/R";headers[3]="RTT";
+            units[1]="estimé";units[2]="ViSQOL";units[3]="ms";
+        }
         c.drawRect(36,441,559,473,paint(INK,1,false));
         for(int k=0;k<cols.length;k++){
             center(c,headers[k],cols[k],455,paint(PAPER,10,true));
@@ -56,13 +65,18 @@ final class PlanReport {
             badge(c,a,cols[0],y,layer);
             String[] vals={"",a.desc(),a.mont(),a.minimum(),m==null?"":m.first.pci,m==null?"":m.first.freq,
                     m==null?"":m.p(),m==null?"":m.q(),m==null?"":m.s(),a.nearby.isEmpty()?"":""+a.nearby.size()};
-            for(int k=1;k<cols.length;k++)center(c,show(vals[k]),cols[k],y+3.5f,k==1+layer?dark:normal);
+            if(layer>=Plot.ALE){vals[1]=a.ale;vals[2]=a.metrics.round;vals[3]=a.metrics.rtt;}
+            for(int k=1;k<cols.length;k++)center(c,show(vals[k]),cols[k],y+3.5f,k==1+(layer>=Plot.ALE?layer-Plot.ALE:layer)?dark:normal);
         }
         String[] notes={
             "MOS-LQO ViSQOL médian des phrases exploitables. Les couleurs sont des repères indicatifs.",
             "La cellule principale est celle qui compte le plus de relevés distincts. Niveaux médians par cellule.",
             "La carte minimum retient le plus faible des deux MOS. Elle exige deux sens mesurés.",
             "Les points gris incluent les appels sans note et les éventuels repères radio manuels."};
+        if(layer>=Plot.ALE){
+            notes[0]="ALE est une estimation réseau cumulée. A/R compare la phrase envoyée et le retour audio validé.";
+            notes[2]="Un aller-retour ne sépare pas les deux sens. Aucun score n’est déduit des catégories du SDK.";
+        }
         for(int i=0;i<notes.length;i++)c.drawText(notes[i],36,712+i*16,small);
     }
     static void detail(Canvas c,Survey s,int off){
@@ -70,10 +84,11 @@ final class PlanReport {
             int y=114+j*154;
             SitePoint a=s.sites.get(off+j);SitePoint.Cell m=a.main();
             c.drawRoundRect(new RectF(36,y,559,y+144),7,7,paint(PALE,1,false));
-            badge(c,a,54,y+17,Plot.MIN);
+            badge(c,a,54,y+17,a.metrics.echo?Plot.ALE:Plot.MIN);
             c.drawText("P"+a.number+"   ·   "+a.state+"   ·   "+a.when,72,y+21,dark);
             c.drawText("Essai "+a.key,434,y+21,sub);
             String notes="MOS ↓  "+show(a.desc())+"  ("+SitePoint.count(a.down)+"/3)     MOS ↑  "+show(a.mont())+"  ("+SitePoint.count(a.up)+"/3)     Min  "+show(a.minimum())+"    ALE  "+show(a.ale);
+            if(a.metrics.echo)notes=a.metrics.notes();
             c.drawText(clip(tag,notes,373),48,y+42,tag);
             c.drawText(clip(normal,Voice.num(a.talkMs/1000.,1)+" s   ·   "+show(a.route()),123),427,y+42,normal);
             String line=m==null?"Aucune cellule LTE récente":(a.serving.isEmpty()?"Au toucher":"Servante principale")+"    "+m.first.label()+"    ·    ECI "+show(m.first.eci)+"    ·    "+show(m.first.band)+"    ·    "+m.count+" relevé(s)";
@@ -81,7 +96,8 @@ final class PlanReport {
             if(m!=null)c.drawText(clip(normal,m.levels()+"   ·   RSRP min "+val(m.min()," dBm"),493),48,y+79,normal);
             c.drawText(clip(normal,"PCI successifs   "+show(a.chain())+"    ·    Position  "+Voice.num(100*a.pin[0],1)+" %  /  "+Voice.num(100*a.pin[1],1)+" %",492),48,y+96,normal);
             List<SitePoint.Cell> neighbors=a.neighbors();
-            c.drawText(neighbors.isEmpty()?"Aucune voisine LTE récente publiée":"Voisines LTE    ·    PCI / EARFCN    ·    RSRP médian",48,y+114,small);
+            if(a.metrics.echo)c.drawText(clip(small,a.metrics.network()+"   ·   Voisines ci-dessous",493),48,y+114,small);
+            else c.drawText(neighbors.isEmpty()?"Aucune voisine LTE récente publiée":"Voisines LTE    ·    PCI / EARFCN    ·    RSRP médian",48,y+114,small);
             for(int k=0;k<Math.min(3,neighbors.size());k++){
                 SitePoint.Cell n=neighbors.get(k);
                 c.drawText(clip(normal,n.first.label()+"   "+val(n.p()," dBm"),155),48+163*k,y+131,normal);
@@ -94,8 +110,8 @@ final class PlanReport {
         int maps=maps(survey),n=groups(survey);
         for(int i=0;i<pages(survey);i++){
             Canvas c=doc.page();
-            frame(c,survey,i<maps?TITLES[i/n]:"Détail des points de mesure",i+1,total);
-            if(i<maps)map(c,survey,plan,8*(i%n),i/n);else detail(c,survey,4*(i-maps));
+            frame(c,survey,i<maps?TITLES[layers(survey)[i/n]]:"Détail des points de mesure",i+1,total);
+            if(i<maps)map(c,survey,plan,8*(i%n),layers(survey)[i/n]);else detail(c,survey,4*(i-maps));
             doc.finishPage();
         }
     }

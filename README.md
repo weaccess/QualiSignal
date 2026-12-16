@@ -1,12 +1,25 @@
 # QualiSignal
 
-Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Cette version publique reprend Weaccess Terrain 2.6.0. Elle conserve le nom de l’application et son identifiant Android. Saisir ses propres identifiants ALE sur le téléphone.
+Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. La V2.7.0 complète Weaccess Terrain 2.6.0. Elle conserve le nom de l’application et son identifiant Android. Saisir ses propres identifiants ALE sur le téléphone.
+
+## V2.7.0 · Écho Rainbow expérimental
+
+1. Sur un Android 10 ou ultérieur, démarrer une mesure et se connecter dans **Voix** avec un compte dédié à l’environnement sélectionné. Commencer par la Sandbox. Vérifier séparément la production avec un compte autorisé. L’accès à l’écho dépend des droits ALE et de la disponibilité du service.
+2. Choisir **Test autonome**, autoriser l’essai et garder l’écran actif. Le délai maximum de 20 s inclut l’établissement. L’arrêt est demandé avec 2 s de marge, après environ 9 s de média ou au neuvième relevé SDK si celui-ci arrive plus tôt. Un échec ou une annulation arrête la série. Quitter le premier plan désarme les essais.
+3. Dans **Plan → Points fixes → Appels sur plan**, choisir **Écho ALE**. Toucher une position après l’armement. En **Marche → Appels marche**, choisir le nombre de répétitions et le repos. Les appuis marquent le parcours. La note d’un appel en déplacement couvre toute sa durée.
+4. Arrêter la mesure et exporter le ZIP. Vérifier les horodatages du CSV principal, les événements LTE et les interruptions WebRTC. Les colonnes finales de gigue et de pertes correspondent au dernier intervalle disponible. Les changements de cellule observés nécessitent confirmation par les traces réseau.
+
+**Interprétation** — ALE est la moyenne réseau fournie par le SDK sur des relevés valides. Une catégorie qualitative ne produit jamais une note. Le mode écho vérifie un pilote de quatre tons puis la phrase montante synthétique envoyée à 2 s. Les callbacks WebRTC traitent les échantillons en mémoire. L’écho ne crée aucun WAV. ViSQOL A/R requiert une phrase complète, une corrélation temporelle et une enveloppe compatibles. Une case vide accompagnée du diagnostic dans visqol.csv indique un retour inexploitable. Aucun sens individuel ne peut être déduit de cette boucle. Pour les deux notes indépendantes, choisir la station appairée.
+
+**Validation sur appareil nécessaire** — Le SDK 2.83.0 coupe la piste distante à la connexion. L’application demande son rétablissement uniquement en présence d’un unique appel d’écho identifié et sans appel PBX. La compilation neutralise la demande vidéo automatique du gestionnaire d’écho dans l’APK et exclut la permission caméra. Vérifier sur le terminal la présence des callbacks, le son retourné, les permissions et la libération. Le résultat expérimental ne constitue pas un étalonnage commercial.
+
+Le mode manuel entre contacts est retiré. Le poste de test PBX en production doit répondre automatiquement côté autocommutateur. Le trajet d’écho ALE ne traverse pas nécessairement cette passerelle.
 
 ## Compiler et publier avec GitHub Actions
 
 Le workflow [QualiSignal Android](https://github.com/weaccess/QualiSignal/actions/workflows/android.yml) réalise les tests et la compilation sur les propositions de modification vers `main` et les envois sur `main`. Les rapports de tests sont conservés sept jours.
 
-Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. Cet essai ne crée ni tag ni release.
+Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. L’artefact signed-… conserve l’APK et son empreinte pendant un jour. Cet essai ne crée ni tag ni release.
 
 Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour une future V2.7.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
 
@@ -145,7 +158,7 @@ Les observations s’étendent du lancement au raccrochage, sonnerie comprise. U
 
 La cellule principale est celle qui totalise le plus de relevés distincts. En cas d’égalité, la première observée est retenue. Les médianes de RSRP, RSRQ et RSSNR sont calculées séparément sur les valeurs disponibles de chaque cellule. Le RSSNR est exprimé en dB, avec conversion des dixièmes de dB pour Android 10. Les voisines LTE sont regroupées par fréquence EARFCN et PCI. Les trois plus fortes en RSRP maximal sont présentées dans le PDF avec leur RSRP médian. Le CSV les détaille toutes. Leur absence peut venir du modem ou des permissions. Un changement de PCI doit être vérifié avec les traces réseau.
 
-La carte colore les points effectivement testés, sans extrapolation entre les positions. Un score absent et un score faible ont des significations différentes. Toujours examiner le nombre de phrases et les échecs. Un appel de test sur plan concerne le trajet Rainbow direct. Le trajet PBX reste dans Appel simple.
+La carte colore les points effectivement testés, sans extrapolation entre les positions. Un score absent et un score faible ont des significations différentes. Toujours examiner le nombre de phrases et les échecs. Un appel de test sur plan concerne le trajet Rainbow direct. Depuis la V2.7 le trajet PBX dispose de son propre test de production.
 
 
 ## Calcul ViSQOL sur Android
@@ -209,7 +222,7 @@ Le premier lancement installe les dépendances Python depuis PyPI dans un enviro
 
 Le mode automatique concerne les appels Rainbow directs. Si le contact n’est pas reconnu, vérifier les annuaires des deux comptes. Sans décrochage, contrôler le serveur, le rôle, l’adresse, le code et la transmission du sujet d’appel par ALE. Si le pilote manque après environ 6,5 s de média, l’essai est interrompu. Vérifier la version sur les deux appareils et la présence du média. L’application s’appuie sur deux points d’intégration de WebRTC m146 spécifiques au SDK Rainbow 2.83.0. Leur fonctionnement sur le matériel et le réseau réels reste à valider avant la campagne de mesure.
 
-Le mode **Appel simple** reste disponible pour la voix en direct avec un correspondant humain, de 10 à 60 s. Pour le second trajet, sélectionner Production après déconnexion, utiliser les accès autorisés, activer **Appel via le PBX** et appeler un poste interne de test. L’usage en production peut être facturé. Confirmer le passage par la passerelle dans les traces. Un essai PBX collecte les mesures disponibles sans enregistrement de référence ni notation ViSQOL automatique. Le test Sandbox ne valide pas ce trajet.
+En V2.7, sélectionner Production après déconnexion, utiliser les accès autorisés, activer **Poste à réponse automatique** et appeler un poste interne de test. L’usage en production peut être facturé. Confirmer le passage par la passerelle dans les traces. Un essai PBX collecte les mesures disponibles sans enregistrement de référence ni notation ViSQOL automatique. Le test Sandbox ne valide pas ce trajet.
 
 Les enregistrements et les plans peuvent être sensibles. Utiliser des comptes de test autorisés et des terminaux dédiés. Les WAV sont enregistrés localement en mode appairé, après reconnaissance du pilote. Les ZIP peuvent aussi contenir le plan, la position et les notes. Ne pas saisir d’accès dans les champs libres. Supprimer les exports et les données de test selon les règles de conservation de l’entreprise.
 
