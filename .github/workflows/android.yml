@@ -71,6 +71,36 @@ jobs:
           echo "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a  gradle.zip" | sha256sum -c -
           unzip -q gradle.zip
           echo "$PWD/gradle-9.7.1/bin" >> "$GITHUB_PATH"
+      - name: Préparer les bibliothèques Robolectric vérifiées
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/robolectric"
+          dir="$root/maven/org/robolectric/nativeruntime-dist-compat/1.0.18"
+          mkdir -p "$dir"
+          fetch() {
+            local path="$1" digest="$2" dest="$3" base
+            for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+              if curl --proto '=https' -fLsS --retry 2 --max-time 150 "$base/org/robolectric/$path" -o "$dest" &&
+                echo "$digest  $dest" | sha256sum -c -; then return 0; fi
+            done
+            echo "Bibliothèque requise indisponible ou corrompue" >&2
+            exit 1
+          }
+          for v in 14-robolectric-10818077-i7 16-robolectric-13921718-i7; do
+            file="android-all-instrumented-$v.jar"
+            if [[ "$v" == 14-* ]]; then
+              sum=3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701
+            else
+              sum=16f1f751643d1d3d5592008846bbdfc1e57cff15e6ec303d26584de3b6ac25ec
+            fi
+            fetch "android-all-instrumented/$v/$file" "$sum" "$root/$file"
+          done
+          file=nativeruntime-dist-compat-1.0.18
+          fetch "nativeruntime-dist-compat/1.0.18/$file.pom" fca7dfc0e6a41dde9a3e835218c98628c0a8d4909679eda790ac684354fdfd70 "$dir/$file.pom"
+          fetch "nativeruntime-dist-compat/1.0.18/$file.jar" a6c34d92c990754e5aee076032a36f8e38fcacb5eb878ebe0a324509f3864eef "$dir/$file.jar"
+          echo "ROBOJARS=$root" >> "$GITHUB_ENV"
+          echo "ROBO_MAVEN=$root/maven" >> "$GITHUB_ENV"
       - name: Exécuter les tests et compiler les APK
         env:
           VERSION: ${{ steps.version.outputs.name }}
