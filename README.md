@@ -2,6 +2,28 @@
 
 Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Cette version publique reprend Weaccess Terrain 2.6.0. Elle conserve le nom de l’application et son identifiant Android. Saisir ses propres identifiants ALE sur le téléphone.
 
+## Compiler et publier avec GitHub Actions
+
+Le workflow [QualiSignal Android](https://github.com/weaccess/QualiSignal/actions/workflows/android.yml) réalise les tests et la compilation sur les propositions de modification vers `main` et les envois sur `main`. Les rapports de tests sont conservés sept jours.
+
+Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. Cet essai ne crée ni tag ni release.
+
+Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour une future V2.7.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
+
+```bash
+git switch main
+git pull --ff-only
+git tag -a v2.7.0 -m "QualiSignal 2.7.0"
+git push origin refs/tags/v2.7.0
+```
+
+Le commit doit appartenir à `main`. Le workflow vérifie le numéro, exécute les tests, compile, signe, vérifie le certificat puis crée une nouvelle release avec l’APK, son fichier SHA-256 et les notes de version. Une release existante est conservée. Le tag doit être créé par un utilisateur autorisé, sans utiliser le jeton automatique d’un autre workflow.
+
+Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.7.0 testDebugUnitTest assembleRelease` en remplaçant le numéro par celui du tag souhaité.
+
+La signature nécessite les deux secrets d’environnement `ANDROID_KEYSTORE_B64` et `ANDROID_KEYSTORE_PASSWORD` dans `android-signing`. Réserver cet environnement à la branche `main` et aux tags `v*.*.*`. Les modifications du workflow et les droits de création de tags doivent rester sous le contrôle des mainteneurs de confiance. Ne jamais déposer de clé privée, de mot de passe ou d’identifiants Rainbow dans Git. Conserver une sauvegarde indépendante du fichier de signature et de son mot de passe.
+
+
 ## Marche et mobilité LTE
 
 Cette version de test Android 10 ou ultérieur suit les changements de cellule pendant un parcours. Elle fonctionne sans root. Le mode **Points fixes** conserve les cartes MOS et les tests de débit de la V2.5. Le mode **Marche** enregistre des repères manuels et associe les changements de cellule à la voix au fil du trajet. Un appel peut traverser plusieurs cellules.

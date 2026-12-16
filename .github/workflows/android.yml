@@ -1,0 +1,213 @@
+name: QualiSignal Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUILD_TOOLS: 37.0.0
+  CERT_SHA256: 4c7c8564d8d24055c8820ef1bfe5ed9512b2661bf70a94a05dd9aa76ec215705
+
+jobs:
+  build:
+    name: Tests et compilation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Vérifier la version et la provenance
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          pattern='^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
+          tag=v2.6.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" =~ $pattern ]] || exit 1
+            git merge-base --is-ancestor HEAD origin/main || { echo "Le commit doit appartenir à main"; exit 1; }
+            tag="$GITHUB_REF_NAME"
+            [[ "$tag" != v2.6.0 ]] || exit 1
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Lancer le contrôle de signature depuis main"
+            exit 1
+          fi
+          latest=$(git tag --merged HEAD --list 'v*' | grep -Ex "$pattern" | sort -V | tail -1)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$tag" != "$latest" ]]; then
+            echo "Un tag plus récent existe déjà sur cette lignée"
+            exit 1
+          fi
+          echo "name=$(echo "$latest" | cut -c2-)" >> "$GITHUB_OUTPUT"
+      - name: Préparer Java 21 et le SDK Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;$BUILD_TOOLS"
+      - name: Installer Gradle 9.7.1 et vérifier son empreinte
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            https://services.gradle.org/distributions/gradle-9.7.1-bin.zip -o gradle.zip
+          echo "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip
+          echo "$PWD/gradle-9.7.1/bin" >> "$GITHUB_PATH"
+      - name: Exécuter les tests et compiler les APK
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: gradle --no-daemon --max-workers=3 "-PqualisignalVersion=$VERSION" testDebugUnitTest assembleDebug assembleRelease
+      - name: Conserver les rapports de tests
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tests-${{ github.run_attempt }}
+          path: build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Contrôler le paquet et la version
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp build/outputs/apk/release/WeaccessTerrain-release-unsigned.apk unsigned.apk
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt" dump badging unsigned.apk > badging.txt
+          head -1 badging.txt | grep -F "package: name='fr.weaccess.terrain'" | grep -F "versionName='$VERSION'"
+          echo "digest=$(sha256sum unsigned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Transmettre uniquement l’APK non signé
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-${{ github.run_id }}
+          path: unsigned.apk
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    name: Signature Android
+    needs: build
+    if: >-
+      github.repository == 'weaccess/QualiSignal' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    environment: android-signing
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-${{ github.run_id }}
+          path: input
+      - name: Contrôler le transfert et installer les outils de signature
+        env:
+          EXPECTED: ${{ needs.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          echo "$EXPECTED  input/unsigned.apk" | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 4 input/unsigned.apk
+      - name: Signer avec la clé de la version 2.6
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?Clé Android non configurée}"
+          : "${KEYSTORE_PASS:?Mot de passe non configuré}"
+          key=$(mktemp "$RUNNER_TEMP/qualisignal-XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          unset KEYSTORE_B64
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$key" --ks-type PKCS12 --ks-key-alias terrain --ks-pass env:KEYSTORE_PASS \
+            --v4-signing-enabled false --out signed.apk input/unsigned.apk
+      - name: Vérifier la signature et préparer les fichiers
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          "$tools/zipalign" -c -P 16 4 signed.apk
+          "$tools/apksigner" verify --verbose --print-certs signed.apk > cert.txt
+          grep -F "certificate SHA-256 digest: $CERT_SHA256" cert.txt
+          test "$(grep -c 'certificate SHA-256 digest:' cert.txt)" = 1
+          apk="QualiSignal-$VERSION.apk"
+          mkdir out
+          mv signed.apk "out/$apk"
+          cd out
+          sha256sum "$apk" > "$apk.sha256"
+          cat "$apk.sha256" >> "$GITHUB_STEP_SUMMARY"
+      - name: Transmettre le paquet vérifié à la publication
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-${{ github.run_id }}
+          path: out/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publication sur GitHub Releases
+    needs: [build, sign]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-${{ github.run_id }}
+          path: out
+      - name: Publier une nouvelle version sans remplacer les précédentes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        working-directory: out
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          apk="QualiSignal-$VERSION.apk"
+          [[ "$tag" == "$GITHUB_REF_NAME" ]]
+          sha256sum -c "$apk.sha256"
+          target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$target" == "$GITHUB_SHA" ]] || { echo "Tag déplacé"; exit 1; }
+          current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$current" != "$tag" && "$(printf '%s\n' "$current" "$tag" | sort -V | tail -1)" == "$tag" ]]
+          printf '## Installation Android\n\nTélécharger **%s** dans les fichiers de la version. Android 10 ou ultérieur. L’application apparaît sous le nom **Weaccess Terrain**.\n\nEmpreinte SHA-256\n\n' "$apk" > notes.md
+          sed 's/^/    /' "$apk.sha256" >> notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "QualiSignal $VERSION" --notes-file notes.md --generate-notes \
+            "$apk" "$apk.sha256"

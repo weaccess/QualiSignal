@@ -164,7 +164,7 @@ final class Survey {
             Canvas c=doc.page();c.drawColor(PAPER);
             c.drawRect(0,0,595,6,paint(TEAL,1,false));c.drawText("WEACCESS    /    TERRAIN     •     LTE    +    VOIX",36,42,tag);c.drawText(when,429,42,small);
             c.drawText(clip(bold,name,520),36,81,bold);
-            c.drawText(Build.MANUFACTURER+" "+Build.MODEL+"    ·    Android "+Build.VERSION.RELEASE+"    ·    Terrain 2.6",36,103,small);
+            c.drawText(Build.MANUFACTURER+" "+Build.MODEL+"    ·    Android "+Build.VERSION.RELEASE+"    ·    Terrain "+BuildConfig.VERSION_NAME,36,103,small);
             if(i==1+extra){
                 int y=146;
                 for(String[] pair:results()){

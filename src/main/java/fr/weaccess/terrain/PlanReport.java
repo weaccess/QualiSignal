@@ -23,7 +23,7 @@ final class PlanReport {
         c.drawText(title,36,75,heading);
         c.drawText(clip(dark,s.name,522),36,96,dark);
         c.drawLine(36,786,559,786,paint(FAINT,1,false));
-        c.drawText("Weaccess Terrain 2.6     /     "+(s.name.contains("SIMULATION")?"Données simulées":"Recette sur plan"),36,809,small);
+        c.drawText("Weaccess Terrain "+BuildConfig.VERSION_NAME+"     /     "+(s.name.contains("SIMULATION")?"Données simulées":"Recette sur plan"),36,809,small);
         c.drawText(i+" / "+total,517,809,small);
     }
     static void center(Canvas c,String s,float x,float y,Paint p){c.drawText(s,x-p.measureText(s)/2,y,p);}

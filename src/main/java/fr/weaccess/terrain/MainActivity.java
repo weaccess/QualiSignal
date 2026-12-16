@@ -273,7 +273,7 @@ public class MainActivity extends Activity {
             add(button("Exporter la session ZIP · audio inclus",()->choose("zip"),MINT),12);
             pair("Exporter CSV",()->choose("csv"),"Exporter PDF",()->choose("pdf"));text("Les sessions restent sur ce téléphone. Arrêter la mesure pour créer le PDF et exporter le CSV complet.");
             card("Journal • 80 dernières entrées");field("events",13,FG);
-            card("À propos");text("Weaccess Terrain • V2.6.0 • Mesures en premier plan. Pas d’accès aux statistiques du client Rainbow officiel. Les colonnes vides indiquent une donnée indisponible.");break;
+            card("À propos");text("Weaccess Terrain • V"+BuildConfig.VERSION_NAME+" • Mesures en premier plan. Pas d’accès aux statistiques du client Rainbow officiel. Les colonnes vides indiquent une donnée indisponible.");break;
         }
         scroll.scrollTo(0,0);refresh();
     }

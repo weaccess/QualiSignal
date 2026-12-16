@@ -4,7 +4,19 @@ buildscript {
 }
 apply plugin: 'com.android.application'
 
+// The release workflow supplies the semantic version of the Git tag.
+// Keep the original Android code for local 2.6.0 builds.
+def appVersion = providers.gradleProperty('qualisignalVersion').getOrElse('2.6.0')
+if (!(appVersion ==~ /(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}/)) {
+    throw new GradleException('Version attendue au format X.Y.Z (0 à 999 par composant)')
+}
+def componentsVersion = appVersion.tokenize('.').collect { it.toInteger() }
+def appCode = componentsVersion[0]*1000000 + componentsVersion[1]*1000 + componentsVersion[2]
+if (appCode < 2006000) throw new GradleException('Version antérieure à 2.6.0')
+if (appVersion == '2.6.0') appCode = 9
+
 android {
+ buildFeatures { buildConfig = true }
  namespace 'fr.weaccess.terrain'
  compileSdk 37
  buildToolsVersion "37.0.0"
@@ -12,8 +24,8 @@ android {
     applicationId 'fr.weaccess.terrain'
     minSdk 29
     targetSdk 36
-    versionCode 9
-    versionName '2.6.0'
+    versionCode appCode
+    versionName appVersion
     ndk {abiFilters 'arm64-v8a','armeabi-v7a','x86_64'}
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17;targetCompatibility JavaVersion.VERSION_17 }
