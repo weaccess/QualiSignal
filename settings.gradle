@@ -8,6 +8,7 @@ dependencyResolutionManagement {
      }
    }
    google { content { includeGroupByRegex "androidx.*"; includeGroupByRegex "com.google.android.*";includeGroupByRegex "com.google.firebase.*"; includeGroupByRegex "com.android.*";includeGroup "com.google.mlkit";includeGroupByRegex "com.google.ai.edge.*" } }
+   if (System.getenv('GITHUB_ACTIONS') == 'true') { maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') } }
    mavenCentral()
    maven { url 'https://maven.openrainbow.io' }
    maven { url 'https://jitpack.io' }
