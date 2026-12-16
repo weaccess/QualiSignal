@@ -17,28 +17,22 @@ import java.io.*;
 import java.util.zip.*;
 
 public class MainActivity extends Activity {
-    static final int BG=0xff0b1725,CARD=0xff14283b,DARK=0xff102236,SOFT=0xff203b50,FG=0xfff3f8fc,
-        MINT=0xff57e5bb,DIM=0xffa4bed1,ORANGE=0xffffbd72,RED=0xffff8782;
+    static final int BG=0xfff3f7f8,CARD=0xffffffff,DARK=0xffeef3f6,SOFT=0xffe1f3ee,FG=0xff142b3a,
+        MINT=0xff006f64,DIM=0xff506676,ORANGE=0xff915208,RED=0xffb12e35,BLUE=0xff2456d9;
+    FieldUi ui;
     final Handler handler=new Handler(Looper.getMainLooper());
     final HashMap<String,TextView> fields=new HashMap<>();
     Bench bench;
     WalkUi walking;
-    final String[] tabs={"Radio","Voix","Plan","Journal","Réseau"};
+    final String[] tabs={"Radio","Mesure","Plan","Rapports","Réseau"};
     final TextView[] nav=new TextView[5];
     int page;
     boolean visible,reporting,stopPending,loadingScores;
     TextView planArm;
-    int layer=Plot.DOWN;
-    final TextView[] layers=new TextView[6];
+    int layer=Plot.ALE;
     void selectLayer(int which){
         layer=which;
-        if(plan==null)return;
-        plan.layer=which;
-        for(int i=0;i<layers.length;i++)if(layers[i]!=null){
-            layers[i].setBackground(bg(i==layer?MINT:SOFT,10));
-            layers[i].setTextColor(i==layer?BG:FG);
-        }
-        plan.invalidate();
+        if(plan!=null){plan.layer=which;plan.invalidate();}
     }
     void applyReceived(){
         if(reporting||loadingScores)return;
@@ -78,23 +72,9 @@ public class MainActivity extends Activity {
         prefs=getSharedPreferences("terrain",MODE_PRIVATE);
         survey=new Survey(this);radio=new Radio(this);voice=new Voice(this::event);bench=new Bench(this);walking=new WalkUi(this);
         lm=getSystemService(LocationManager.class);
-        root=col();root.setBackgroundColor(BG);
+        root=col();root.setBackgroundColor(CARD);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
-        LinearLayout row=row();row.setPadding(dp(16),dp(10),dp(16),dp(8));row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=txt("weaccess",22,FG,true);row.addView(title);
-        TextView tag=txt("   TERRAIN",11,MINT,true);tag.setLetterSpacing(0.13f);row.addView(tag,flex());
-        clock=txt("00:00:00",15,FG,true);clock.setTypeface(Typeface.MONOSPACE);row.addView(clock);root.addView(row);
-        status=txt("",12,DIM,false);status.setPadding(dp(16),dp(2),dp(16),dp(10));root.addView(status);
-        LinearLayout bar=row();bar.setPadding(dp(12),0,dp(12),dp(4));root.addView(bar);
-        for(int i:new int[]{0,1,4,2,3}){
-            int n=i;nav[i]=button(tabs[i],()->show(n),SOFT);nav[i].setTextSize(12);nav[i].setPadding(0,0,0,0);bar.addView(nav[i],equal(42));
-        }
-        scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(dp(14),dp(6),dp(14),dp(10));body=col();scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        last=txt("Prêt pour une mesure",12,DIM,false);last.setMaxLines(2);last.setEllipsize(TextUtils.TruncateAt.END);last.setPadding(dp(16),dp(6),dp(16),dp(6));root.addView(last);
-        LinearLayout buttons=row();buttons.setPadding(dp(12),dp(4),dp(12),dp(12));root.addView(buttons);
-        toggle=button("Démarrer",this::startStop,MINT);mark=button("Signaler",this::incident,SOFT);
-        buttons.addView(toggle,equal(50));buttons.addView(mark,equal(50));
-        setContentView(root);show(0);
+        ui=new FieldUi(this);ui.mount();setContentView(root);show(1);
     }
     int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -104,17 +84,17 @@ public class MainActivity extends Activity {
     GradientDrawable bg(int color,int r){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(r));return g;}
     TextView txt(String s,float size,int color,boolean bold){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setIncludeFontPadding(true);
-        if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;
+        t.setLineSpacing(dp(1),1);if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;
     }
     TextView button(String s,Runnable action,int c){
-        TextView t=txt(s,14,c==MINT||c==RED?BG:FG,true);t.setGravity(Gravity.CENTER);t.setBackground(bg(c,12));t.setMinHeight(dp(45));t.setPadding(dp(5),dp(5),dp(5),dp(5));
+        TextView t=txt(s,14,c==MINT||c==RED?CARD:c==SOFT?MINT:FG,true);t.setGravity(Gravity.CENTER);t.setBackground(bg(c,12));t.setMinHeight(dp(45));t.setPadding(dp(5),dp(5),dp(5),dp(5));
         t.setFocusable(true);t.setOnClickListener(v->action.run());return t;
     }
     void add(View t,int margin){var p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(margin);box.addView(t,p);}
     void card(String title){
-        box=col();box.setBackground(bg(CARD,17));box.setPadding(dp(15),dp(13),dp(15),dp(14));
+        box=col();GradientDrawable panel=bg(CARD,17);panel.setStroke(dp(1),FieldArt.LINE);box.setBackground(panel);box.setPadding(dp(15),dp(13),dp(15),dp(14));
         var lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);body.addView(box,lp);
-        TextView header=txt(title.toUpperCase(Locale.FRANCE),11,MINT,true);header.setLetterSpacing(0.095f);add(header,0);
+        TextView header=txt(title,17,FG,true);header.setTypeface(Typeface.DEFAULT_BOLD);add(header,0);
     }
     void text(String t){add(txt(t,13,DIM,false),7);}
     void field(String k,int sz,int c){TextView t=txt("—",sz,c,true);fields.put(k,t);add(t,6);}
@@ -171,7 +151,7 @@ public class MainActivity extends Activity {
     }
     void show(int n){
         saveFields();label=number=duration=null;gps=null;page=n;body.removeAllViews();fields.clear();plan=chart=null;
-        for(int i=0;i<nav.length;i++){nav[i].setBackground(bg(i==page?SOFT:BG,10));nav[i].setTextColor(i==page?MINT:DIM);}
+        ui.prepare(page);
         switch(n){
         case 4:bench.screen();break;
         case 0:
@@ -188,7 +168,17 @@ public class MainActivity extends Activity {
             card("Cellules voisines");field("near",13,FG);text("PCI / EARFCN / RSRP · selon le modem");
             pair("Autorisations",()->permissions(false),"Localisation",()->startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));break;
         case 1:
-            card("Rainbow  •  SDK 2.83.0");
+            ui.home();
+            LinearLayout options=row();
+            options.addView(button("Compte Rainbow",()->{ui.accountOpen=!ui.accountOpen;show(1);if(ui.accountOpen)scroll.post(()->{if(page==1)scroll.smoothScrollTo(0,((View)sandboxTab.getParent().getParent()).getTop());});},SOFT),equal(47));
+            options.addView(button("Tests avancés",()->new AlertDialog.Builder(this).setTitle("Choisir le test").setItems(
+                new String[]{"Écho ALE","Terrain avec station","Station fixe","Poste PBX","Statistiques WebRTC"},
+                (d,i)->{if(i==0)ui.quick();else if(i==1||i==2)setup(i==2);
+                    else if(i==3&&!voice.environment().pbx())toast("PBX disponible en production");
+                    else {TextView t=i==3?via:fields.get("scope");scroll.smoothScrollTo(0,((View)t.getParent()).getTop());}})
+                .show(),SOFT),equal(47));
+            var params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(10);body.addView(options,params);
+            card("Compte Rainbow");
             boolean sandbox=voice.environment()==Environment.SANDBOX;
             if(sandbox)pbx=false;
             LinearLayout profiles=row();
@@ -199,10 +189,7 @@ public class MainActivity extends Activity {
             field("connection",18,FG);field("call",14,MINT);
             pair("Connexion",this::login,"Déconnexion",()->voice.logout());
             pair("Code MFA",this::mfa,"Oublier les accès",this::forget);
-            card("Écho ALE  /  Un téléphone");
-            pair("Test autonome",()->echoSetup(false),"Arrêter",()->{voice.abort();refresh();});
-            field("echoResult",15,MINT);
-            text("MOS réseau estimé et ViSQOL aller-retour expérimental. Accès selon le compte. Pour un point, utiliser Plan.");
+            if(!ui.accountOpen)box.setVisibility(View.GONE);
             card("ViSQOL  /  Deux terminaux");
             field("series",15,FG);field("relay",13,FG);field("pilot",13,MINT);
             pair("Terrain",()->setup(false),"Station fixe",()->setup(true));
@@ -228,36 +215,8 @@ public class MainActivity extends Activity {
             metric("RTT moy. · ms","rtt","Tampon moy. · ms","buf");field("fresh",12,ORANGE);
             text("Le MOS ALE est estimé sur le réseau. Les pertes et le masquage portent sur le dernier intervalle WebRTC. ViSQOL se calcule sur chaque téléphone après un appel appairé.");break;
         case 2:
-            card("Recette sur plan");field("planTitle",16,FG);
-            walking.switcher();if(walking.mode){walking.screen();break;}
-            LinearLayout actions=row();
-            actions.addView(button(image==null?"Importer un plan":"Changer de plan",this::pick,SOFT),equal(49));
-            planArm=button("Appels sur plan",this::togglePlan,MINT);actions.addView(planArm,equal(49));add(actions,9);
-            field("mode",13,MINT);
-            if(bench.auto())field("planNet",13,ORANGE);
-            plan=new Plot(this,true);plan.data=survey;plan.image=image;plan.tap=this::tapPlan;
-            if(image!=null){
-                LinearLayout modes=row();
-                String[] choices={"MOS ↓","MOS ↑","Min","RSRP","ALE estimé","ViSQOL A/R"};
-                for(int i=0;i<choices.length;i++){
-                    if(i==4){add(modes,9);modes=row();}
-                    int k=i;
-                    TextView b=button(choices[i],()->{selectLayer(k);refresh();},SOFT);
-                    b.setTextSize(13);layers[i]=b;modes.addView(b,equal(42));
-                }
-                add(modes,9);selectLayer(layer);
-                field("legend",12,DIM);
-            }
-            box.addView(plan,new LinearLayout.LayoutParams(-1,dp(image==null?220:295)));
-            field("points",14,FG);
-            if(image!=null){
-                field("relay",13,MINT);
-                pair("Détail des points",this::pointDetails,"Recentrer",()->plan.resetZoom());
-                if(bench.auto())text("Un appui lance le test réseau. Avec la voix armée, rester sur place après l’appel jusqu’à la fin du débit.");
-                else text("Pincer pour zoomer. Rester au même endroit jusqu’au raccrochage. Hors mode appel, un toucher pose un repère radio.");
-            }else text("Importer une image JPG ou PNG puis démarrer la mesure. Choisir ensuite Écho ALE ou Station appairée.");
-            card("Dernier emplacement");field("mapResults",14,FG);
-            field("counts",13,DIM);if(bench.auto()||!survey.net.runs.isEmpty())field("netLast",14,FG);
+            if(walking.mode){card("Marche");walking.switcher();walking.screen();}
+            else ui.points.render();
             break;
         default:
             card("Résultats");field("res",18,FG);metric("Changements","changes","Incidents","incidents","Relevés LTE","count");
@@ -280,7 +239,7 @@ public class MainActivity extends Activity {
             add(button("Exporter ZIP · audio des appels appairés",()->choose("zip"),MINT),12);
             pair("Exporter CSV",()->choose("csv"),"Exporter PDF",()->choose("pdf"));text("Les sessions restent sur ce téléphone. Arrêter la mesure pour créer le PDF et exporter le CSV complet.");
             card("Journal • 80 dernières entrées");field("events",13,FG);
-            card("À propos");text("Weaccess Terrain • V"+BuildConfig.VERSION_NAME+" • Mesures en premier plan. Pas d’accès aux statistiques du client Rainbow officiel. Les colonnes vides indiquent une donnée indisponible.");break;
+            card("À propos");text("QualiSignal • V"+BuildConfig.VERSION_NAME+" • Mesures en premier plan. Pas d’accès aux statistiques du client Rainbow officiel. Les colonnes vides indiquent une donnée indisponible.");break;
         }
         scroll.scrollTo(0,0);refresh();
     }
@@ -293,12 +252,13 @@ public class MainActivity extends Activity {
         if(v.trial.armed)t=v.trial.echo?"● Écho":v.trial.station?"● Station":"● Terrain";
         status.setText(t+"    /    "+net+"    /    "+(v.inCall?v.state:r.status));
         status.setTextColor(v.incoming?ORANGE:run?MINT:DIM);
-        toggle.setText(run?"Arrêter":"Démarrer");toggle.setBackground(bg(run?RED:MINT,12));
+        String ctl=run?"Arrêter":"Démarrer";
+        if(!ctl.contentEquals(toggle.getText())){toggle.setText(ctl);toggle.setBackground(bg(run?RED:MINT,12));}
         mark.setAlpha(run?1f:0.6f);
         last.setText(!s.error.isEmpty()?s.error:s.logs.isEmpty()?"Mesure en premier plan · écran actif":s.logs.get(0));
         set("relay",v.relay.status+(v.relay.waiting()>0?"  ·  "+v.relay.waiting()+" en attente":""));
         set("counts",s.mapSummary());
-        bench.refresh();walking.refresh();
+        bench.refresh();walking.refresh();ui.refresh();
         set("local",LocalScore.status);set("extraits",LocalScore.detail);
         set("diagnostic",LocalScore.diagnostic.isEmpty()?"Autotest hors ligne · deux extraits synthétiques":LocalScore.diagnostic);
         set("changes",""+s.changes);set("count",""+s.fresh);
@@ -306,7 +266,7 @@ public class MainActivity extends Activity {
             set("cell",r.pci.isEmpty()?r.status:"PCI "+r.pci+"   ·   "+r.band);
             set("network","PLMN "+val(r.plmn)+"    /    SIM données "+(r.dataId<0?"—":r.dataId));
             set("rsrp",val(r.rsrp));set("rsrq",val(r.rsrq));set("snr",val(r.snr));
-            fields.get("rsrp").setTextColor(Plot.signal(r.rsrp.isEmpty()||r.age()>5000?0:Integer.parseInt(r.rsrp)));
+            int p=r.rsrp.isEmpty()||r.age()>5000?0:Integer.parseInt(r.rsrp);fields.get("rsrp").setTextColor(p==0?DIM:p>=-95?MINT:p>=-105?ORANGE:RED);
             set("rssi",val(r.rssi));set("cqi",val(r.cqi));set("ta",val(r.ta));
             set("earfcn",val(r.freq));set("tac",val(r.tac));set("eci",val(r.ci));set("near",r.neighbors.isEmpty()?"Aucune voisine publiée":r.neighbors);
             set("age",r.age()<0?"Activer la localisation et la position précise":"Âge du relevé  "+Voice.num(r.age()/1000d,1)+" s"+(r.age()>5000?"   •   Ancien":""));
@@ -314,7 +274,7 @@ public class MainActivity extends Activity {
             set("gps",fix==null?(gps.isChecked()?(run?"Recherche GPS…":"GPS au démarrage"):"Position non enregistrée"):Voice.num(fix.getLatitude(),5)+"    "+Voice.num(fix.getLongitude(),5)+"   ± "+Math.round(fix.getAccuracy())+" m");
         }else if(page==1){
             set("series",v.trial.info());
-            set("echoResult",v.trial.echo?v.trial.info()+"\nMOS réseau "+val(v.mos)+" · "+LocalScore.status:"Disponible après connexion et démarrage de la mesure");
+
             set("pilot",TestAudio.last.isEmpty()?"Limite de 60 s · sonnerie comprise":TestAudio.last);
             set("connection",v.account);set("call",v.state+"  "+(v.inCall?v.path:"")+(v.activeAt>0?"  "+Survey.fmt(Voice.now()-v.activeAt):"")+v.countdown());
             set("scope",v.active?"Appel en cours":v.sdkCount>0||v.lastRaw>0?"Dernier appel mesuré":"Aucune mesure WebRTC");
@@ -323,25 +283,7 @@ public class MainActivity extends Activity {
             set("cuts",val(v.cuts));set("gap",val(v.gapMs));
             set("fresh",!v.warning.isEmpty()?v.warning:v.lastRaw==0?"En attente de statistiques RTP":"Dernière mesure RTP il y a "+Voice.num((Voice.now()-v.lastRaw)/1000d,1)+" s");
         }else if(page==2){
-            set("planTitle",s.name.isEmpty()?name():s.name);
-            if(walking.mode)return;
-            boolean map=v.trial.onPlan&&v.trial.armed;
-            planArm.setText(map?"Désarmer":"Appels sur plan");
-            planArm.setBackground(bg(map?RED:MINT,12));
-            long wait=Math.max(0,(v.trial.next-Voice.now()+999)/1000);
-            String mode=s.pending!=null?"P"+s.pending.number+" · "+(s.pending.finished?"Calcul ViSQOL…":v.state+v.countdown()):
-                map?(wait>0?"Repos · "+wait+" s":"Touchez un point pour appeler · "+v.trial.limit+" s max"):
-                !run?"Appuyer sur Démarrer":v.trial.armed?"Série en cours · voir Voix":"Repères radio · appels désarmés";
-            if(bench.run!=null&&!bench.queued)mode="Rester sur place · test réseau";
-            else if(run&&bench.auto()&&!map&&!v.trial.armed&&s.pending==null)mode="Touchez un point pour tester le réseau";
-            set("mode",mode);
-            set("points",s.points.size()+" repères   ·   PCI "+val(r.pci)+"   ·   "+val(r.rsrp)+" dBm");
-            String title=layer==Plot.ALE?"MOS réseau estimé":layer==Plot.ECHO?"ViSQOL aller-retour":layer==Plot.DOWN?"Descendant":layer==Plot.UP?"Montant":layer==Plot.MIN?"Minimum des deux sens":"RSRP";
-            set("legend",layer!=Plot.RSRP?title+"    •    Vert ≥ 4    Orange ≥ 3,5    Rouge < 3,5"+(layer==Plot.MIN?"\nGris si un sens manque":""):
-                "RSRP   Vert ≥ −95   ·   Orange ≥ −105   ·   Rouge < −105 dBm");
-            SitePoint recent=s.sites.isEmpty()?null:s.sites.get(s.sites.size()-1);
-            set("mapResults",recent==null?(s.points.isEmpty()?"Aucun essai":"Dernier repère · P"+s.points.size()):recent.summary());
-            plan.invalidate();
+            return;
         }else{
             set("planStats",loadingScores?"Lecture du ZIP…":s.mapSummary());
             set("res",s.name.isEmpty()?"Aucune session":s.name);set("incidents",""+s.markers);
@@ -369,9 +311,13 @@ public class MainActivity extends Activity {
                     .setMessage("Un nouveau parcours arrêtera les échanges automatiques de cette session.")
                     .setPositiveButton("Nouveau parcours",(d,w)->{voice.relay.clear();startStop();}).setNegativeButton("Attendre",null).show();return;
             }
-            if(!fine()&&page!=1&&page!=4){permissions(false);toast("Puis appuyer sur Démarrer");return;}
+            if(!fine()&&(page==0||page==2||walking.mode)){permissions(false);toast("Puis appuyer sur Démarrer");return;}
             try{
-                voice.relay.clear();voice.automatic=false;survey=new Survey(this);survey.begin(name());if(walking.mode)walking.enable();voice.measuring=true;survey.event("Serveur sélectionné · "+voice.environment().label);gpsUpdate();radio.read();survey.sample(radio,voice,fix);show(page);
+                voice.relay.clear();voice.automatic=false;survey=new Survey(this);survey.begin(name());
+                if(!voice.inCall&&!voice.attempt&&!voice.trial.engaged&&!voice.trial.armed){
+                    voice.reset();voice.trial.total=0;voice.trial.dialed=0;
+                }
+                if(walking.mode)walking.enable();voice.measuring=true;survey.event("Serveur sélectionné · "+voice.environment().label);gpsUpdate();radio.read();survey.sample(radio,voice,fix);show(page);
             }catch(IOException e){survey.close();toast("Stockage indisponible");}
         }
         keep();
@@ -499,7 +445,7 @@ public class MainActivity extends Activity {
             survey.sample(radio,voice,fix);
             if(!survey.running()){toast("Vérifier le stockage");return;}
             String key=Trial.id();
-            if(survey.sites.isEmpty()&&layer==Plot.RSRP)selectLayer(Plot.DOWN);
+            if(survey.sites.isEmpty()&&layer==Plot.RSRP)selectLayer(voice.trial.echo?Plot.ALE:Plot.DOWN);
             SitePoint a=survey.markCall(x,y,radio,key);a.metrics.echo=voice.trial.echo;
             if(bench.auto())bench.start(a.number,key,a.pin,true);
             if(!voice.place(key)){a.end(Voice.now(),false);a.state="Échec du lancement";survey.settle(voice,radio,false);}
@@ -509,7 +455,7 @@ public class MainActivity extends Activity {
             if(survey.sites.isEmpty())selectLayer(Plot.RSRP);
             if(bench.auto())bench.start(survey.points.size(),Trial.id(),survey.points.get(survey.points.size()-1),false);
         }
-        else{toast("Arrêter la série dans Voix avant de tester sur le plan");return;}
+        else{toast("Arrêter la série dans Mesure avant de tester sur le plan");return;}
         plan.invalidate();refresh();
     }
     void pointDetails(){
@@ -519,14 +465,14 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Points du parcours").setItems(names,(d,i)->{
             SitePoint a=list[i];
             StringBuilder details=new StringBuilder("Essai "+a.key+" · "+a.when+"\n"+a.summary()+"\n"+a.state+"   ·   "+a.route());
-            details.append("\nPhrases ↓ "+SitePoint.count(a.down)+"/3    ↑ "+SitePoint.count(a.up)+"/3");
+            if(!a.metrics.echo)details.append("\nPhrases ↓ "+SitePoint.count(a.down)+"/3    ↑ "+SitePoint.count(a.up)+"/3");
             if(!a.source.isEmpty())details.append("\nRetour montant · "+a.source);
             for(BenchLog.Run t:survey.net.runs)if(t.id.equals(a.key))details.append("\n\nRéseau · "+t.summary());
             if(!a.chain().isEmpty())details.append("\nSuccession PCI   "+a.chain());
             if(a.serving.isEmpty()&&a.main()!=null)details.append("\n\nAu toucher · "+a.main().levels());
             for(SitePoint.Cell cell:a.serving.values())details.append("\n\nServante · "+cell.first.label()+" · ECI "+val(cell.first.eci)+"\n"+cell.levels()+"\nRSRP min "+val(cell.min())+" dBm · "+cell.count+" relevés");
             for(SitePoint.Cell cell:a.neighbors())details.append("\n\nVoisine · "+cell.first.label()+"\n"+cell.levels());
-            new AlertDialog.Builder(this).setTitle("Point "+a.number).setMessage(details.toString()).setPositiveButton("Fermer",null).show();
+            new AlertDialog.Builder(this).setTitle("Point "+a.number).setMessage(details.toString()).setNeutralButton("Diagnostic radio",(q,j)->ui.points.open(a,true)).setPositiveButton("Fermer",null).show();
         }).show();
     }
     void importStation(){
@@ -546,7 +492,7 @@ public class MainActivity extends Activity {
             toast("Terminer le test en cours");return;
         }
         LinearLayout l=col();l.setPadding(dp(18),dp(10),dp(18),dp(12));
-        l.addView(txt((planMode?"Un appel par point touché.":"La série démarre immédiatement.")+
+        l.addView(txt((planMode?"Sélectionner un point puis lancer le test.":"La série démarre immédiatement.")+
             " Audio seul, 20 s maximum par appel. Écran actif requis. Le serveur peut refuser l’écho.",14,MINT,true));
         EditText count=option(l,"Nombre maximal d’appels · 1 à 100",planMode?"100":walking.mode?"3":"1",true);
         EditText gap=option(l,"Repos entre appels · 5 à 300 s","5",true);
@@ -578,7 +524,7 @@ public class MainActivity extends Activity {
         if(!survey.running()){toast("Appuyer d’abord sur Démarrer");return;}
         if(voice.inCall||voice.attempt||voice.trial.armed){toast("Terminer l’appel ou la série en cours");return;}
         LinearLayout l=col();l.setPadding(dp(18),dp(10),dp(18),dp(12));
-        l.addView(txt(onPlan?"Chaque toucher sur le plan lancera un seul appel direct. Aucun appel au moment de l’armement.":fixed?"Décroché automatique réservé au contact et au code indiqués. Garder l’écran ouvert.":walking.mode?"La série démarre immédiatement. Chaque appui sur le plan marque votre position. Garder l’écran ouvert.":"Appels directs automatiques au seul contact indiqué. Garder l’écran ouvert.",14,MINT,true));
+        l.addView(txt(onPlan?"Sélectionner un point et appuyer sur Lancer le test. Aucun appel au moment de l’armement.":fixed?"Décroché automatique réservé au contact et au code indiqués. Garder l’écran ouvert.":walking.mode?"La série démarre immédiatement. Chaque appui sur le plan marque votre position. Garder l’écran ouvert.":"Appels directs automatiques au seul contact indiqué. Garder l’écran ouvert.",14,MINT,true));
         EditText peer=option(l,fixed?"E-mail du mobile autorisé":"E-mail de la station",stationTarget,false);
         EditText code=option(l,"Code commun de 6 chiffres","",true);
         EditText cnt=option(l,"Nombre maximal d’appels · 1 à 100",(fixed||onPlan)?"100":walking.mode?"3":"1",true);
@@ -761,7 +707,8 @@ public class MainActivity extends Activity {
     public void onPause(){if(survey.walk.enabled&&survey.running()){survey.walk.gap();survey.walk.cutoff=Long.MAX_VALUE;}bench.stop();saveFields();visible=false;if(survey.pending!=null&&voice.trial.engaged)survey.pending.interrupted=true;voice.unattended();super.onPause();}
     public void onStop(){if(survey.running())survey.event("Application en arrière-plan · mesures susceptibles d’être limitées");super.onStop();}
     public void onBackPressed(){
-        if(page!=0)show(0);
+        if(page==2&&!walking.mode&&ui.points.back())return;
+        if(page!=1)show(1);
         else if(survey.running()||voice.inCall||voice.attempt)toast("Terminer la mesure et l’appel avant de quitter");
         else super.onBackPressed();
     }

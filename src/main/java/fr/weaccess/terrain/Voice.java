@@ -24,6 +24,7 @@ final class Voice {
     private static Environment current=Environment.SANDBOX;
     private boolean waiting,needMfa;
     Environment environment(){return current;}
+    boolean mfaRequired(){return needMfa;}
     boolean busy(){
         if(ready||inCall||attempt||waiting)return true;
         try{return initialized&&!sdk.connection().getState().isDisconnected();}

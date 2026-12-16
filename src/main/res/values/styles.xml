@@ -1,10 +1,12 @@
 <resources>
-<style name="Field" parent="android:style/Theme.Material.NoActionBar">
- <item name="android:windowBackground">#0B1725</item>
+<style name="Field" parent="android:style/Theme.Material.Light.NoActionBar">
+ <item name="android:windowBackground">#F3F7F8</item>
  <item name="android:fontFamily">sans</item>
- <item name="android:colorAccent">#57E5BB</item>
- <item name="android:statusBarColor">#0B1725</item>
- <item name="android:navigationBarColor">#0B1725</item>
- <item name="android:windowLightStatusBar">false</item>
+ <item name="android:colorAccent">#006F64</item>
+ <item name="android:statusBarColor">#FFFFFF</item>
+ <item name="android:navigationBarColor">#FFFFFF</item>
+ <item name="android:windowLightStatusBar">true</item>
+ <item name="android:windowLightNavigationBar">true</item>
+ <item name="android:forceDarkAllowed">false</item>
 </style>
 </resources>

@@ -52,11 +52,18 @@ final class Plot extends View {
                 float dx=w*(1-zoom)/2,dy=h*(1-zoom)/2;
                 RectF bounds=new RectF(dx,dy,w-dx,h-dy);bounds.offset(shiftX,shiftY);
                 area=walking?WalkReport.map(c,image,bounds,d,data.walk):map(c,image,bounds,data.points,d,layer);
+                if(selected!=null){
+                    float x=area.left+selected[0]*area.width(),y=area.top+selected[1]*area.height();
+                    Paint pen=Survey.paint(0x35006f64,1,false);c.drawCircle(x,y,d*20,pen);
+                    pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(3*d);pen.setColor(Color.WHITE);c.drawCircle(x,y,16*d,pen);
+                    pen.setStrokeWidth(2*d);pen.setColor(MainActivity.MINT);c.drawCircle(x,y,15*d,pen);
+                    if(selected.length==2){pen.setStyle(Paint.Style.FILL);c.drawCircle(x,y,8*d,pen);}
+                }
             }
             return;
         }
-        Paint label=Survey.paint(0xffa4bbcd,(int)(10*d),false);
-        Paint line=Survey.paint(0xff345065,1,false);line.setStrokeWidth(d);
+        Paint label=Survey.paint(0xff506676,(int)(10*d),false);
+        Paint line=Survey.paint(0xffdce7ea,1,false);line.setStrokeWidth(d);
         float left=38*d,right=w-8*d,top=11*d,dy=(h-34*d)/60;
         for(int i=0;i<4;i++){float y=top+20*dy*i;c.drawText("−"+(65+i*20),0,y+3*d,label);c.drawLine(left,y,right,y,line);}
         c.drawText("−60 s",left,h-4*d,label);label.setTextAlign(Paint.Align.RIGHT);c.drawText("Maintenant",right,h-4*d,label);
@@ -66,7 +73,7 @@ final class Plot extends View {
             float x=left+(right-left)*k++/119;
             if(r==0){lx=-1;continue;}
             float y=top+dy*Math.max(0,Math.min(60,-65-r));
-            line.setColor(signal(r));if(lx>=0)c.drawLine(lx,ly,x,y,line);else c.drawCircle(x,y,2*d,line);lx=x;ly=y;
+            line.setColor(r>=-95?MainActivity.MINT:r>=-105?MainActivity.ORANGE:MainActivity.RED);if(lx>=0)c.drawLine(lx,ly,x,y,line);else c.drawCircle(x,y,2*d,line);lx=x;ly=y;
         }
     }
     static RectF map(Canvas c,Bitmap img,RectF bounds,List<float[]> points,float scale){
@@ -96,6 +103,8 @@ final class Plot extends View {
         }
         return r;
     }
+    float[] selected;
+    void zoomBy(float factor){float last=zoom;zoom=Math.max(1,Math.min(6,zoom*factor));shiftX*=zoom/last;shiftY*=zoom/last;constrain();invalidate();}
     float downX,downY;
     public boolean onTouchEvent(MotionEvent e){
         if(!floor)return false;

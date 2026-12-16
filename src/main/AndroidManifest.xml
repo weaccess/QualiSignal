@@ -14,7 +14,7 @@
  <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" tools:node="remove"/>
  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
  <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
- <application android:label="Weaccess Terrain" android:icon="@drawable/ic_terrain" android:allowBackup="false" android:theme="@style/Field" android:usesCleartextTraffic="false" tools:replace="android:label,android:allowBackup">
+ <application android:label="QualiSignal" android:icon="@drawable/ic_terrain" android:allowBackup="false" android:theme="@style/Field" android:usesCleartextTraffic="false" tools:replace="android:label,android:allowBackup">
   <activity android:enableOnBackInvokedCallback="false" android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|uiMode" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>

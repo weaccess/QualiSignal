@@ -72,7 +72,7 @@ final class Bench {
         EditText targets=a.option(l,"Ping continu · 1 à 3 cibles séparées par une virgule",pref.getString("ng",""),false);
         targets.setHint("Facultatif · IPv4 ou noms DNS");
         CheckBox auto=check(l,"Tester chaque point du plan",pref.getBoolean("na",false));
-        l.addView(a.txt("Sur le plan, un toucher déclenche le test. Si les appels sont armés, le débit est testé après le raccrochage. TCP peut saturer le lien et consommer beaucoup de données. Utiliser uniquement des cibles autorisées.",13,DIM,false));
+        l.addView(a.txt("Sur le plan, sélectionner un emplacement puis lancer le test. Si les appels sont armés, le débit est testé après le raccrochage. TCP peut saturer le lien et consommer beaucoup de données. Utiliser uniquement des cibles autorisées.",13,DIM,false));
         ScrollView sv=new ScrollView(a);sv.addView(l);
         AlertDialog dlg=new AlertDialog.Builder(a).setTitle("Réseau · paramètres").setView(sv)
             .setNegativeButton("Annuler",null).setPositiveButton("Activer",null).create();dlg.show();

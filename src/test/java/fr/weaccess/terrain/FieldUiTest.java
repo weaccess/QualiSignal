@@ -1,0 +1,113 @@
+package fr.weaccess.terrain;
+import android.graphics.*;
+import android.view.*;
+import android.os.*;
+import java.util.*;
+import java.io.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import org.robolectric.android.controller.ActivityController;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk={34,36},qualifiers="w360dp-h800dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class FieldUiTest {
+    ActivityController<MainActivity> controller;
+    MainActivity a;
+    @Before public void setup(){
+        controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+    }
+    @After public void close(){
+        a.voice.ready=false;controller.pause().stop().destroy();
+    }
+    void render(String name,int width,int height)throws Exception{
+        int w=a.dp(width),h=a.dp(height);
+        // Apply the layout request made by Android when auto-sizing metric values.
+        for(int pass=0;pass<2;pass++){
+            a.root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+            a.root.layout(0,0,w,h);
+        }
+        assertTrue(a.ui.dock.getBottom()<=a.ui.nav.getTop());
+        assertTrue(a.ui.nav.getBottom()<=h);
+        assertTrue(a.scroll.getHeight()>a.dp(100));
+        Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        a.root.draw(new Canvas(b));
+        try(var stream=new FileOutputStream("build/ui-"+name+".png")){b.compress(Bitmap.CompressFormat.PNG,100,stream);}
+        b.recycle();
+    }
+    @Test public void gaugeIsHomeAndHasNoFakeScores()throws Exception{
+        assertEquals(1,a.page);assertTrue(a.nav[1].isSelected());
+        assertEquals("",a.ui.gauge.score);
+        render("empty",320,604);
+        a.survey.name="Bâtiment A · Niveau 1";
+        a.voice.ready=true;a.voice.path="Écho ALE";a.voice.sdkCount=9;a.voice.mos="4.20";
+        a.voice.rtt="42";a.voice.jitter="6";a.voice.pctLost="0.3";
+        a.radio.rsrp="-91";a.radio.rsrq="-10";a.radio.snr="17";a.radio.band="B38";a.radio.pci="205";
+        a.radio.route="Mobile";a.radio.status="LTE";
+        a.refresh();assertEquals("4.20",a.ui.gauge.score);assertEquals("Bonne qualité",a.ui.gauge.caption);
+        assertEquals("42 ms",a.fields.get("qRtt").getText().toString());
+        render("mesure",384,816);
+        a.nav[2].performClick();assertEquals(2,a.page);a.onBackPressed();assertEquals(1,a.page);
+        assertEquals("4.20",a.ui.gauge.score);
+        a.startStop();assertTrue(a.survey.running());assertEquals("",a.ui.gauge.score);
+    }
+    @Test public void selectionDoesNotStartMeasurement()throws Exception{
+        a.survey.begin("Zone de test");a.image=TerrainTest.factory();a.show(2);
+        PointUi p=a.ui.points;
+        p.select(.4f,.7f);assertEquals(0,a.survey.points.size());assertFalse(a.voice.attempt);
+        assertFalse(a.voice.trial.engaged);assertEquals(0,a.survey.sites.size());
+        assertEquals("Enregistrer le repère",a.ui.action.getText().toString());
+        a.ui.action.performClick();assertEquals(1,a.survey.points.size());
+        assertTrue(a.survey.sites.isEmpty());assertFalse(a.voice.attempt);
+        a.plan.zoomBy(1.5f);assertEquals(1.5,a.plan.zoom,0);a.plan.resetZoom();assertEquals(1,a.plan.zoom,0);
+        a.voice.trial.startEcho(true,5,5,new short[]{0},Voice.now());
+        p.select(.31f,.45f);assertEquals(1,a.survey.points.size());assertFalse(a.voice.attempt);
+        assertEquals("Lancer le test",a.ui.action.getText().toString());a.voice.abort();
+    }
+    @Test public void retainNewSelectionWhenStartingOnSameMap()throws Exception{
+        a.image=TerrainTest.factory();a.show(2);
+        PointUi p=a.ui.points;p.select(.2f,.4f);
+        a.survey=new Survey(a);a.survey.begin("Zone");a.show(2);
+        assertArrayEquals(new float[]{.2f,.4f},p.pick,.0001f);
+        assertTrue(a.survey.points.isEmpty());
+        a.image=TerrainTest.factory();a.show(2);assertNull(p.pick);
+    }
+    @Test public void resultBoundToSelectedPoint()throws Exception{
+        Survey s=a.survey;
+        a.image=TerrainTest.factory();s.begin("Atelier A");
+        a.radio.status="LTE";a.radio.route="Mobile";
+        for(int i=1;i<=5;i++){
+            SitePoint p=new SitePoint(i,i*.16f,.48f,Trial.id(),"00:00:15",1000);
+            p.metrics.echo=true;p.ale=p.metrics.ale=i==3?"4.20":i==2?"3.60":"4.04";
+            p.metrics.round="";p.metrics.reason="Retour audio incomplet";p.metrics.rtt="42";p.metrics.jitter="6";p.metrics.loss="0.3";p.metrics.cuts="0";p.metrics.gap="0";
+            int[] level={-90,-89,-92,-90,-97,-102,-106,-100,-94,-96,-95,-92,-93,-94,-91};
+            for(int j=0;j<level.length;j++){
+                long tm=1000+j*1000;
+                SitePoint.Reading r=new SitePoint.Reading(j<6?"207":"205","37900",""+(j<6?100:101),"00101","1","B38",""+level[j],"-10","17",tm);
+                p.observe(r,List.of(),tm,"Mobile");p.observe(r,List.of(),tm,"Mobile");
+            }
+            assertEquals(15,p.timeline.size());assertEquals(2,p.transitions.size());
+            p.connected=true;p.activeAt=2000;p.end(16000,false);p.state="ALE seul";p.updatePin();s.points.add(p.pin);s.sites.add(p);
+        }
+        a.show(2);render("carte",384,816);
+        a.ui.points.select(.48f,.48f);assertEquals(3,a.ui.points.index);
+        render("plan",384,816);
+        a.ui.action.performClick();assertSame(s.sites.get(2),a.ui.points.result);
+        assertEquals("4,20",a.fields.get("resultScore").getText().toString());
+        render("resultat",384,816);
+        a.ui.points.open(a.ui.points.result,true);assertTrue(a.ui.points.diagnostic);
+        render("diagnostic",384,816);
+        assertEquals("42 ms",a.fields.get("pointRtt").getText().toString());
+        assertEquals("17,0 dB",a.fields.get("medS").getText().toString());
+        assertNotNull(a.fields.get("pointRtt").getLayout());
+        a.onBackPressed();assertFalse(a.ui.points.diagnostic);a.onBackPressed();assertNull(a.ui.points.result);
+        assertNotNull(a.plan);assertEquals(5,s.points.size());
+        a.survey=new Survey(a);a.show(2);assertNull(a.ui.points.pick);assertNull(a.ui.points.result);
+        s.close();
+    }
+}

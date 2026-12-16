@@ -242,7 +242,7 @@ jobs:
           current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$current" != "$tag" && "$(printf '%s\n' "$current" "$tag" | sort -V | tail -1)" == "$tag" ]]
-          printf '## Installation Android\n\nTélécharger **%s** dans les fichiers de la version. Android 10 ou ultérieur. L’application apparaît sous le nom **Weaccess Terrain**.\n\nEmpreinte SHA-256\n\n' "$apk" > notes.md
+          printf '## Installation Android\n\nTélécharger **%s** dans les fichiers de la version. Android 10 ou ultérieur. L’application apparaît sous le nom **QualiSignal**.\n\nEmpreinte SHA-256\n\n' "$apk" > notes.md
           sed 's/^/    /' "$apk.sha256" >> notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "QualiSignal $VERSION" --notes-file notes.md --generate-notes \

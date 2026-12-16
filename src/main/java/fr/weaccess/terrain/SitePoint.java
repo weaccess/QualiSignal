@@ -43,6 +43,7 @@ final class SitePoint {
     final LinkedHashMap<String,Cell> serving=new LinkedHashMap<>(),nearby=new LinkedHashMap<>();
     final LinkedHashSet<String> routes=new LinkedHashSet<>();
     final ArrayList<String> transitions=new ArrayList<>();
+    final ArrayList<Reading> timeline=new ArrayList<>();
     final int number;
     final float[] pin;
     final String key,when;
@@ -86,7 +87,7 @@ final class SitePoint {
         if(!route.isEmpty())routes.add(route);
         if(r.valid(now)&&r.time>=start){
             Cell c=serving.computeIfAbsent(r.id(),k->new Cell(r));
-            if(c.add(r)&&!last.equals(r.id())){transitions.add(val(r.pci,""));last=r.id();}
+            if(c.add(r)){timeline.add(r);if(!last.equals(r.id())){transitions.add(val(r.pci,""));last=r.id();}}
         }
         for(Reading x:neighbors)if(x.valid(now)&&x.time>=start&&!x.id().equals(r.id())){
             String key=x.freq+"/"+x.pci;
