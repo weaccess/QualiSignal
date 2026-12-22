@@ -63,10 +63,7 @@ final class ScoreRelay implements Im.IRainbowImListener {
             packet=signed("UL "+text);
         }
         void persist(double[] scores)throws IOException{
-            StringBuilder rows=new StringBuilder();
-            for(int i=0;i<3;i++)rows.append(key+";mont;"+(i+1)+";;"+Voice.num(scores[i],3)+";"+
-                    (Double.isFinite(scores[i])?"Rainbow":"Indisponible")+"\n");
-            LocalScore.save(dir,key,"mont",rows.toString());
+            LocalScore.save(dir,key,"mont",LocalScore.uplink(key,scores,"Rainbow"));
         }
     }
     static String tag(String key,String body){

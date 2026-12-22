@@ -64,9 +64,9 @@ final class WalkReport {
             c.drawText(clip(p,labels[i],width),pos[i],y+1,p);
         }
     }
-    static void render(RasterPdf doc,Survey s,Bitmap img,int pg,int total)throws IOException{
-        Walk w=s.walk;if(!w.enabled)return;
-        Canvas c=doc.page();frame(c,s,"Marche   /   Mobilité LTE",pg++,total);
+    static void overview(RasterPdf doc,Survey s,Bitmap img)throws IOException{
+        Walk w=s.walk;
+        Canvas c=doc.page();frame(c,s,"Marche   /   Mobilité LTE");
         int[] metrics={w.marks.size(),w.changes.size(),w.activeChanges,w.returns};
         String[] titles={"Repères","Transitions","En appel","Retours rapides"};
         for(int i=0;i<4;i++){
@@ -92,8 +92,13 @@ final class WalkReport {
         "Les tirets indiquent une donnée absente. Les détails horodatés sont dans le ZIP."};
         for(int i=0;i<guide.length;i++)c.drawText(guide[i],36,635+i*19,small);
         doc.finishPage();
+    }
+    static void render(RasterPdf doc,Survey s)throws IOException{
+        Walk w=s.walk;
+        if(!w.enabled)return;
+        Canvas c;
         for(int i=0;i<w.changes.size();i+=6){
-            c=doc.page();frame(c,s,"Chronologie des transitions",pg++,total);
+            c=doc.page();frame(c,s,"Chronologie des transitions");
             for(int j=0;j<6&&i+j<w.changes.size();j++){
                 Change h=w.changes.get(i+j);int y=115+98*j;
                 c.drawRoundRect(36,y,559,y+90,6,6,paint(PALE,1,false));marker(c,56,y+20,1,"T"+h.no,color(h),true);
@@ -108,7 +113,7 @@ final class WalkReport {
         }
         List<Pair> pairs=new ArrayList<>(w.matrix.values());
         for(int i=0;i<pairs.size();i+=18){
-            c=doc.page();frame(c,s,"Matrice des transitions observées",pg++,total);
+            c=doc.page();frame(c,s,"Matrice des transitions observées");
             c.drawText("Source et cible indiquées par PCI / EARFCN. Une ligne par paire orientée de cellules.",36,122,small);
             int[] pos={44,150,255,318,387,464};
             line(c,new String[]{"Source","Cible","Total","En appel","Retours","Avec coupure"},pos,155,-1);
@@ -123,7 +128,7 @@ final class WalkReport {
         }
         List<Leg> legs=new ArrayList<>(w.calls.values());
         for(int i=0;i<legs.size();i+=16){
-            c=doc.page();frame(c,s,"Appels Rainbow pendant la marche",pg++,total);
+            c=doc.page();frame(c,s,"Appels Rainbow pendant la marche");
             int[] pos={41,100,191,264,316,357,404,454,503};
             line(c,new String[]{"Début","Essai","État","Voix (s)","Cell.","↓","↑","ALE","A/R"},pos,144,-1);
             for(int j=0;j<16&&i+j<legs.size();j++){
@@ -134,7 +139,7 @@ final class WalkReport {
             c.drawText("Les pauses entre appels sont exclues du décompte des transitions en communication.",36,712,small);doc.finishPage();
         }
         for(int i=0;i<w.alerts.size();i+=12){
-            c=doc.page();frame(c,s,"Voisines durablement plus fortes",pg++,total);
+            c=doc.page();frame(c,s,"Voisines durablement plus fortes");
             c.drawText("Écart d’au moins 6 dB pendant 5 s ou plus, avec trois mesures distinctes au minimum.",36,124,small);
             for(int j=0;j<12&&j+i<w.alerts.size();j++){
                 Alert h=w.alerts.get(j+i);int y=158+j*46;

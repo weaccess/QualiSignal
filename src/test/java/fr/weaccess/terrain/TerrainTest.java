@@ -192,7 +192,7 @@ public class TerrainTest {
         TestAudio.arm(a);TestAudio.go();
         var rx=TestAudio.chain((org.webrtc.audio.JavaAudioDeviceModule.PlaybackSamplesReadyCallback)null);
         for(int i=0;i<550;i++)rx.onWebRtcAudioTrackSamplesReady(new org.webrtc.audio.JavaAudioDeviceModule.AudioSamples(2,1,16000,new byte[320]));
-        assertFalse(a.accepted);assertTrue(a.invalid);TestAudio.stop(true);
+        assertFalse(a.accepted);assertTrue(a.invalid);TestAudio.stop(null,true);
         assertFalse(new File("build/000000000000_mont.wav").exists());
     }
     @Test public void syntheticCall()throws Exception{
@@ -214,7 +214,7 @@ public class TerrainTest {
                 rx.onWebRtcAudioTrackSamplesReady(new org.webrtc.audio.JavaAudioDeviceModule.AudioSamples(2,1,48000,buf));
             }
             assertTrue(local.accepted);assertEquals(56*16000,local.received);assertFalse(local.invalid);
-            TestAudio.stop(true);
+            TestAudio.stop(null,true);
             TestAudio.disk.submit(()->{}).get(5,TimeUnit.SECONDS);
             assertEquals(44+56*32000,new File(root,id+"_"+local.dir+".wav").length());
         }
@@ -346,6 +346,107 @@ public class TerrainTest {
         c.drawText("CIRCULATION",750,379,text);
         return img;
     }
+    @Test public void reportMatchesEachTestAtTheSameLocation(){
+        var app=RuntimeEnvironment.getApplication();
+        Survey survey=new Survey(app);
+        Radio radio=new Radio(app);
+        var config=new BenchLog.Config("",5201,5,1000,false,false,true,"192.0.2.1");
+        for(int i=1;i<=4;i++)survey.sites.add(new SitePoint(i,.32f,.34f,"test"+i,"00:01",1));
+        var pin=survey.sites.get(0).pin;
+        for(int i:new int[]{4,2})survey.net.runs.add(new BenchLog.Run(config,i,"test"+i,"00:02",pin,radio));
+        survey.net.runs.add(new BenchLog.Run(config,0,"manual","00:03",null,radio));
+        survey.net.runs.add(new BenchLog.Run(config,1,"other","00:04",pin,radio));
+        var report=new PlanReport(survey,null);
+        assertEquals(2,report.pages());
+        assertNull(report.cards.get(0).run);
+        assertSame(survey.net.runs.get(1),report.cards.get(1).run);
+        assertSame(survey.sites.get(2),report.cards.get(2).site);
+        assertSame(survey.net.runs.get(0),report.cards.get(3).run);
+        assertSame(survey.net.runs.get(2),report.cards.get(4).run);
+        assertSame(survey.net.runs.get(3),report.cards.get(5).run);
+    }
+
+    @Test public void compactReportForFiftyPoints()throws Exception{
+        var app=RuntimeEnvironment.getApplication();
+        Survey survey=new Survey(app);
+        Radio radio=new Radio(app);
+        Bitmap plan=factory();
+        var config=new BenchLog.Config("iperf.lab",5201,5,1000,true,true,true,"192.0.2.1");
+        survey.begin("SIMULATION / 50 points");
+        radio.route="Mobile";
+        for(int i=1;i<=50;i++){
+            int row=(i-1)/10,col=(i-1)%10;
+            float x=.05f+.1f*(row%2==0?col:9-col);
+            SitePoint point=new SitePoint(i,x,.1f+row*.2f,"id"+i,Survey.fmt(i*60000L),1);
+            point.connected=true;
+            point.activeAt=1000;
+            int level=-81-i%32;
+            point.observe(lte(200+row,level,2000),List.of(lte(210,-113,2000)),2100,"Mobile");
+            point.end(56000,false);
+            Arrays.fill(point.down,4.2-(i%10)*.1);
+            point.state="Mesuré";
+            point.updatePin();
+            survey.sites.add(point);
+            survey.points.add(point.pin);
+            survey.fresh++;
+            survey.sum+=level;
+            survey.worst=Math.min(survey.worst,level);
+            if(level>=-105)survey.good++;
+            radio.pci=point.main().first.pci;
+            radio.measured=Voice.now();
+            var run=new BenchLog.Run(config,i,point.key,point.when,point.pin,radio);
+            run.state="Terminé";
+            run.results[0]=new PerfClient.Result(35+i,0,0);
+            run.results[1]=new PerfClient.Result(13+i%8,0,0);
+            run.results[2]=new PerfClient.Result(.99,1.3,1);
+            run.results[3]=new PerfClient.Result(1,2.1,0);
+            survey.net.runs.add(run);
+            survey.net.echo(config.pings[0],14+i%9,run,run.utc,run.when,"Repos",run.route,run.cell);
+        }
+        survey.close();
+        survey.elapsed=51*60000L;
+        survey.changes=4;
+        PlanReport report=new PlanReport(survey,plan);
+        assertEquals(List.of("RSRP","RSRQ","RSSNR","DOWN"),report.mapNames());
+        assertEquals(4+1+13,report.pages());
+        survey.pdf(plan);
+        File pdf=new File(survey.root,survey.base+".pdf");
+        try(var out=new FileOutputStream("build/points50-"+Build.VERSION.SDK_INT+".pdf")){
+            RasterPdf.export(pdf,out,Set.of("RSRP"));
+        }
+    }
+
+    @Test public void exportDialogUsesArchivedMaps()throws Exception{
+        var app=RuntimeEnvironment.getApplication();
+        Survey survey=new Survey(app);
+        survey.begin("Radio");
+        Radio radio=new Radio(app);
+        radio.measured=Voice.now();
+        radio.pci="205";radio.rsrp="-86";radio.rsrq="-11";radio.snr="0";
+        survey.point(.2f,.4f,radio);
+        survey.finish();
+        survey.pdf(factory());
+        File pdf=new File(survey.root,survey.base+".pdf");
+        assertEquals(List.of("RSRP","RSRQ","RSSNR"),RasterPdf.maps(pdf));
+        var controller=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity=controller.get();
+        activity.choose("zip");
+        var sessions=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        shadowOf(sessions).clickOnItem(0);
+        var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        shadowOf(Looper.getMainLooper()).idle();
+        var list=dialog.getListView();
+        assertEquals(3,list.getCount());
+        assertTrue(list.isItemChecked(0));
+        assertFalse(list.isItemChecked(2));
+        list.performItemClick(list.getChildAt(2),2,2);
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(Set.of("RSRP","RSSNR"),activity.exportMaps);
+        assertEquals(survey.base+".zip",activity.exporting.getName());
+        controller.pause().stop().destroy();
+    }
+
     @Test public void mappedReport()throws Exception{
         var app=RuntimeEnvironment.getApplication();
         Survey s=new Survey(app);s.begin("SIMULATION   /   Site fictif · bâtiment 01");
@@ -398,10 +499,31 @@ public class TerrainTest {
         }
 
         s.close();s.elapsed=580000;s.lastScore=4.35;s.lastCodec="Opus";s.changes=4;s.pdf(plan);
+        File master=new File(s.root,s.base+".pdf");
+        List<String> maps=RasterPdf.maps(master);
+        assertEquals(List.of("RSRP","RSRQ","RSSNR","DOWN","UP","MIN","ALE"),maps);
+        File compact=new File("build/compact-"+Build.VERSION.SDK_INT+".pdf");
+        try(OutputStream out=new FileOutputStream(compact)){
+            RasterPdf.export(master,out,Set.of("RSRP","RSSNR"));
+        }
+        assertEquals(List.of("RSRP","RSSNR"),RasterPdf.maps(compact));
+        assertTrue(compact.length()<master.length());
+        assertEquals(maps,RasterPdf.maps(master));
+        File filtered=new File("build/without-maps-"+Build.VERSION.SDK_INT+".pdf");
+        var bytes=new ByteArrayOutputStream();
+        MainActivity.bundle(new File(s.root,s.base+".zip"),bytes,Collections.emptySet());
+        try(var archive=new java.util.zip.ZipInputStream(new ByteArrayInputStream(bytes.toByteArray()))){
+            assertEquals(s.base+".csv",archive.getNextEntry().getName());
+            assertEquals(s.base+".pdf",archive.getNextEntry().getName());
+            Files.copy(archive,filtered.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            assertNotNull(archive.getNextEntry());
+        }
+        assertTrue(RasterPdf.maps(filtered).isEmpty());
+        assertTrue(filtered.length()<compact.length());
         File dest=new File("build/plan-"+Build.VERSION.SDK_INT+".pdf");
         Files.copy(new File(s.root,s.base+".pdf").toPath(),dest.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         for(String file:new String[]{"points.csv","cellules.csv","reseau.csv","ping.csv"}){
-            List<String> rows=Files.readAllLines(new File(s.directory(),file).toPath());
+            List<String> rows=Files.readAllLines(new File(RasterPdf.tables(s.directory()),file).toPath());
             for(String line:rows)assertEquals(line,rows.get(0).split(";",-1).length,line.split(";",-1).length);
             assertTrue(rows.size()>=9);
         }
@@ -586,6 +708,23 @@ public class TerrainTest {
         r.add(2,1200,0.14);r.add(2,1200,0.15);r.add(-1,20,0.19);
         assertEquals(0,r.errors());assertEquals(3600,r.bytes);
     }
+    @Test public void udpLossIncludesMissingTailInBothDirections()throws Exception{
+        PerfClient.Received rx=new PerfClient.Received();
+        for(int i=1;i<=95;i++)if(i!=30)rx.add(i,1200,.01);
+        org.json.JSONObject peer=new org.json.JSONObject().put("packets",100).put("end_time",2.01);
+        assertEquals(6,PerfClient.udpLoss(true,0,rx,peer,2),0);
+        rx.add(30,1200,.03);rx.add(30,1200,.04);
+        assertEquals(5,PerfClient.udpLoss(true,0,rx,peer,2),0);
+        assertEquals(100,PerfClient.udpLoss(true,0,new PerfClient.Received(),peer,2),0);
+        peer.put("packets",95).put("errors",2);
+        assertEquals(7,PerfClient.udpLoss(false,100,rx,peer,2),0);
+        assertEquals(5,PerfClient.udpLoss(false,100,rx,peer.put("errors",0),2),0);
+        assertTrue(Double.isNaN(PerfClient.udpLoss(false,90,rx,peer,2)));
+        assertTrue(Double.isNaN(PerfClient.udpLoss(true,0,rx,new org.json.JSONObject(),2)));
+        assertTrue(Double.isNaN(PerfClient.udpLoss(false,100,rx,peer.put("errors",96),2)));
+        assertTrue(Double.isNaN(PerfClient.udpLoss(true,0,rx,peer.put("omitted_packets",3),2)));
+        assertTrue(Double.isNaN(PerfClient.udpLoss(true,0,rx,peer.put("omitted_packets",0).put("end_time",6),2)));
+    }
     @Test public void dataAfterVoiceAndStop()throws Exception{
         var ctl=Robolectric.buildActivity(MainActivity.class).setup();
         var a=ctl.get();a.survey.begin("combined");a.survey.directory().mkdirs();
@@ -728,7 +867,7 @@ public class TerrainTest {
         try(var z=new java.util.zip.ZipFile(out+".zip")){
             for(String file:Walk.TABLES){
                 assertNotNull(z.getEntry(file));
-                List<String> rows=Files.readAllLines(new File(s.directory(),file).toPath());
+                List<String> rows=Files.readAllLines(new File(RasterPdf.tables(s.directory()),file).toPath());
                 assertTrue(rows.size()>=2);
                 for(String line:rows)assertEquals(line,rows.get(0).split(";",-1).length,line.split(";",-1).length);
             }

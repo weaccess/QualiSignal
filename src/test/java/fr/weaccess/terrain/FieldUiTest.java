@@ -1,6 +1,8 @@
 package fr.weaccess.terrain;
 import android.graphics.*;
 import android.view.*;
+import android.widget.*;
+import org.robolectric.shadows.ShadowAlertDialog;
 import android.os.*;
 import java.util.*;
 import java.io.*;
@@ -32,13 +34,56 @@ public class FieldUiTest {
             a.root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
             a.root.layout(0,0,w,h);
         }
-        assertTrue(a.ui.dock.getBottom()<=a.ui.nav.getTop());
+        if(a.ui.dock.getVisibility()!=View.GONE)assertTrue(a.ui.dock.getBottom()<=a.ui.nav.getTop());
         assertTrue(a.ui.nav.getBottom()<=h);
         assertTrue(a.scroll.getHeight()>a.dp(100));
         Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         a.root.draw(new Canvas(b));
         try(var stream=new FileOutputStream("build/ui-"+name+".png")){b.compress(Bitmap.CompressFormat.PNG,100,stream);}
         b.recycle();
+    }
+    @Test public void chooseRadioHomeAndRestart(){
+        a.ui.settings.performClick();
+        var menu=ShadowAlertDialog.getLatestAlertDialog();
+        Shadows.shadowOf(menu).clickOnItem(6);
+        var choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Mesure",choices.getListView().getItemAtPosition(choices.getListView().getCheckedItemPosition()));
+        assertEquals("Radio",choices.getListView().getItemAtPosition(2));
+        Shadows.shadowOf(choices).clickOnItem(2);
+        controller.recreate();
+        a=controller.get();
+        assertEquals(0,a.page);
+        assertTrue(a.nav[0].isSelected());
+        a.show(1);
+        a.getOnBackPressedDispatcher().onBackPressed();
+        assertEquals(0,a.page);
+    }
+    @Test public void neighborsFollowServingCellAndRefresh()throws Exception{
+        a.show(0);
+        var table=a.ui.neighborTable;
+        assertSame(a.body.getChildAt(1),table.getParent());
+        assertEquals(View.GONE,table.getVisibility());
+        a.radio.cells.add(new SitePoint.Reading("207","37900","","","","B38","-101","-11","",1));
+        a.radio.cells.add(new SitePoint.Reading("503","262143","","","","LTE","-120","","",1));
+        a.refresh();
+        assertEquals(3,table.getChildCount());
+        assertEquals(View.VISIBLE,table.getVisibility());
+        render("voisines",320,860);
+        LinearLayout row=(LinearLayout)table.getChildAt(2);
+        String[] expected={"503","262143","-120","—"};
+        for(int i=0;i<expected.length;i++){
+            TextView value=(TextView)row.getChildAt(i);
+            assertEquals(expected[i],value.getText().toString());
+            assertEquals(1,value.getLineCount());
+        }
+        a.radio.cells.remove(0);
+        a.refresh();
+        assertEquals(2,table.getChildCount());
+        assertEquals("503",((TextView)((LinearLayout)table.getChildAt(1)).getChildAt(0)).getText().toString());
+        a.radio.clear();
+        a.refresh();
+        assertEquals(View.GONE,table.getVisibility());
+        assertEquals(View.VISIBLE,a.ui.noNeighbors.getVisibility());
     }
     @Test public void gaugeIsHomeAndHasNoFakeScores()throws Exception{
         assertEquals(1,a.page);assertTrue(a.nav[1].isSelected());
@@ -52,7 +97,7 @@ public class FieldUiTest {
         a.refresh();assertEquals("4.20",a.ui.gauge.score);assertEquals("Bonne qualité",a.ui.gauge.caption);
         assertEquals("42 ms",a.fields.get("qRtt").getText().toString());
         render("mesure",384,816);
-        a.nav[2].performClick();assertEquals(2,a.page);a.onBackPressed();assertEquals(1,a.page);
+        a.nav[2].performClick();assertEquals(2,a.page);a.getOnBackPressedDispatcher().onBackPressed();assertEquals(1,a.page);
         assertEquals("4.20",a.ui.gauge.score);
         a.startStop();assertTrue(a.survey.running());assertEquals("",a.ui.gauge.score);
     }
@@ -105,7 +150,7 @@ public class FieldUiTest {
         assertEquals("42 ms",a.fields.get("pointRtt").getText().toString());
         assertEquals("17,0 dB",a.fields.get("medS").getText().toString());
         assertNotNull(a.fields.get("pointRtt").getLayout());
-        a.onBackPressed();assertFalse(a.ui.points.diagnostic);a.onBackPressed();assertNull(a.ui.points.result);
+        a.getOnBackPressedDispatcher().onBackPressed();assertFalse(a.ui.points.diagnostic);a.getOnBackPressedDispatcher().onBackPressed();assertNull(a.ui.points.result);
         assertNotNull(a.plan);assertEquals(5,s.points.size());
         a.survey=new Survey(a);a.show(2);assertNull(a.ui.points.pick);assertNull(a.ui.points.result);
         s.close();

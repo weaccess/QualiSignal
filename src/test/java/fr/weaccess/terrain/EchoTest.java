@@ -91,14 +91,14 @@ public class EchoTest {
         assertEquals(4.25,Plot.score(p.pin,Plot.ALE),.001);assertEquals(3.67,Plot.score(p.pin,Plot.ECHO),.001);
         assertTrue(p.desc().isEmpty()&&p.mont().isEmpty()&&p.minimum().isEmpty());
         assertFalse(p.apply(new double[]{4,4,4},"ZIP"));
-        s.sites.add(p);s.points.add(p.pin);assertEquals(2,PlanReport.maps(s));
+        s.sites.add(p);s.points.add(p.pin);assertEquals(List.of("ALE","ECHO"),new PlanReport(s,Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888)).mapNames());
         s.walk.enable(s.start,s.start);
         Walk.Leg leg=new Walk.Leg(ID,s.start);leg.metrics.echo=true;leg.active=s.start+1000;leg.end=s.start+10000;
         leg.read(s.directory());s.walk.calls.put(ID,leg);assertEquals("3.67",leg.metrics.round);
         assertFalse(s.walk.apply(ID,new double[]{4,4,4}));assertEquals("",leg.desc());
         s.close();s.pdf(Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888));
         for(String name:new String[]{"points.csv","appels_marche.csv"}){
-            List<String> rows=Files.readAllLines(new File(s.directory(),name).toPath());
+            List<String> rows=Files.readAllLines(new File(RasterPdf.tables(s.directory()),name).toPath());
             assertEquals(2,rows.size());assertEquals(rows.get(0).split(";",-1).length,rows.get(1).split(";",-1).length);
             assertTrue(rows.get(1).contains(";echo;3.67;OK;"));
         }
@@ -110,7 +110,11 @@ public class EchoTest {
             assertNotNull(z.getEntry("visqol.csv"));assertNull(z.getEntry(ID+"_echo.wav"));
             assertNotNull(z.getEntry(s.base+".pdf"));assertNotNull(z.getEntry("appels_marche.csv"));
         }
-        s.sites.add(new SitePoint(2,.2f,.2f,"000000000001","00:02",2000));assertEquals(5,PlanReport.maps(s));
+        SitePoint pair=new SitePoint(2,.2f,.2f,"000000000001","00:02",2000);
+        pair.down[0]=4;pair.up[0]=3;pair.updatePin();
+        s.sites.add(pair);s.points.add(pair.pin);
+        assertEquals(List.of("DOWN","UP","MIN","ALE","ECHO"),
+            new PlanReport(s,Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888)).mapNames());
     }
     @Test public void invalidEchoPreservesAle()throws Exception{
         var dir=RuntimeEnvironment.getApplication().getCacheDir();

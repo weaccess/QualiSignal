@@ -6,6 +6,8 @@ import android.os.Process;
 import java.io.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.regex.Pattern;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -16,7 +18,8 @@ import org.tensorflow.lite.Interpreter;
 final class LocalScore {
     static final ExecutorService queue=Executors.newSingleThreadExecutor();
     static final AtomicInteger jobs=new AtomicInteger();
-    static volatile String status="En attente d’un test à deux terminaux", detail="", diagnostic="";
+    static final String IDLE="En attente d’un test à deux terminaux";
+    static volatile String status=IDLE, detail="", diagnostic="";
     static volatile boolean testing;
     static final String head="essai;sens;phrase;debut_s;mos_lqo;diagnostic\n";
     private static Interpreter interpreter;
@@ -162,11 +165,69 @@ final class LocalScore {
         try(FileOutputStream s=new FileOutputStream(tmp)){s.write(csv.getBytes(StandardCharsets.UTF_8));}
         if(!tmp.renameTo(out))throw new IOException("rename");
     }
-    static File[] files(File dir){
-        File[] list=dir.listFiles((d,n)->n.matches("[a-f0-9]{12}_(desc|mont|echo)[.]scores"));
-        if(list==null)return new File[0];
+    static String uplink(String key,double[] scores,String source){
+        StringBuilder rows=new StringBuilder();
+        for(int i=0;i<3;i++)rows.append(key+";mont;"+(i+1)+";;"+Voice.num(scores[i],3)+";"+
+                (Double.isFinite(scores[i])?source:"Indisponible")+"\n");
+        return rows.toString();
+    }
+    private static final Pattern SCORE=Pattern.compile("[a-f0-9]{12}_(desc|mont|echo)[.]scores");
+    private static File[] rawFiles(File dir)throws IOException{
+        File[] list=dir.listFiles((d,n)->SCORE.matcher(n).matches());
+        if(list==null&&dir.exists())throw new IOException("Lecture des notes impossible");
+        return list==null?new File[0]:list;
+    }
+    // Imported scores belong to the same committed generation as the PDF.
+    // An older or less complete Rainbow response cannot replace them on disk.
+    static File[] files(File dir)throws IOException{
+        Map<String,File> byName=new LinkedHashMap<>();
+        for(File f:rawFiles(dir))byName.put(f.getName(),f);
+        File tables=RasterPdf.tables(dir);
+        if(!tables.equals(dir))for(File f:rawFiles(tables))byName.put(f.getName(),f);
+        File[] list=byName.values().toArray(new File[0]);
         Arrays.sort(list,Comparator.comparingLong(File::lastModified).reversed());
         return list;
+    }
+    static File[] sessions(File root)throws IOException{
+        List<File> dirs=new ArrayList<>();
+        try(DirectoryStream<Path> entries=Files.newDirectoryStream(root.toPath(),"Terrain_*")){
+            for(Path path:entries){
+                if(!Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS))continue;
+                File dir=path.toFile();
+                // Stop at the first note. Sort and read the files only for the selected session.
+                try(DirectoryStream<Path> notes=Files.newDirectoryStream(path,p->SCORE.matcher(p.getFileName().toString()).matches())){
+                    if(notes.iterator().hasNext()||new File(RasterPdf.tables(dir),"visqol.csv").isFile())dirs.add(dir);
+                }
+            }
+        }
+        dirs.sort(Comparator.comparing(File::getName).reversed());
+        return dirs.toArray(new File[0]);
+    }
+    // The main thread defers applying late Rainbow messages while generating a report.
+    // Freeze mapped uplinks from that same model, even if a newer .scores file arrives.
+    static void snapshot(Survey s,File tables)throws IOException{
+        Map<String,File> raw=new LinkedHashMap<>();
+        for(File f:rawFiles(s.directory()))raw.put(f.getName(),f);
+        Map<String,String> mapped=new LinkedHashMap<>();
+        for(SitePoint p:s.sites)if(!p.metrics.echo)
+            mapUplink(tables,raw,mapped,p.key,p.up,p.source);
+        for(Walk.Leg leg:s.walk.calls.values())if(!leg.metrics.echo)
+            mapUplink(tables,raw,mapped,leg.key,leg.up,leg.source);
+        if(raw.isEmpty()&&mapped.isEmpty())return;
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(new File(tables,"visqol.csv")))){
+            out.write(("\ufeff"+head).getBytes(StandardCharsets.UTF_8));
+            for(File f:raw.values())MainActivity.transfer(f,out);
+            for(String rows:mapped.values())out.write(rows.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+    private static void mapUplink(File tables,Map<String,File> raw,Map<String,String> mapped,
+                                  String key,double[] up,String source)throws IOException{
+        if(source.isEmpty()&&SitePoint.count(up)>0)return; // Locally measured at the station.
+        raw.remove(key+"_mont.scores");
+        if(source.isEmpty())return;
+        String rows=uplink(key,up,source);
+        mapped.put(key,rows);
+        if(source.equals("ZIP"))save(tables,key,"mont",rows);
     }
     static void export(File dir,ZipOutputStream zip)throws IOException{
         File[] entries=files(dir);if(entries.length==0)return;
@@ -195,6 +256,7 @@ final class LocalScore {
             }
             if(!echo)(mobile?down:up).addAll(values);n++;
             text.append("\n\n").append(f.getName(),0,12).append("  ·  ").append(echo?"Aller-retour":label(mobile))
+              .append(f.getParentFile().equals(dir)?"":" · ZIP")
               .append("\nMédiane ").append(fmt(median(values))).append("   ·   ").append(values.size()).append(echo?"/1\n":"/3\n").append(desc);
         }
         if(n==0)return "Aucun calcul enregistré pour cette session.";

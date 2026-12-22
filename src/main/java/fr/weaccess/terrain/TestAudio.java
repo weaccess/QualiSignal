@@ -13,7 +13,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Opt-in test channel. Outside a paired test, callbacks just delegate to WebRTC's client. */
 public final class TestAudio {
     static volatile TestAudio current;
-    static volatile Context scoringContext;
     static final ExecutorService disk=Executors.newSingleThreadExecutor();
     static final AtomicInteger writes=new AtomicInteger();
     static volatile boolean txInstalled,rxInstalled,silenceTail;
@@ -49,7 +48,7 @@ public final class TestAudio {
     }
     static void arm(TestAudio a){last="Attente du média";current=a;}
     static void go(){TestAudio a=current;if(a!=null){last="Synchronisation audio";a.started=true;}}
-    static void stop(boolean keep){
+    static void stop(Context scoringContext,boolean keep){
         TestAudio a=current;current=null;
         if(a==null)return;
         a.started=false;

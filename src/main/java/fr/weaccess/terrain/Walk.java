@@ -103,6 +103,7 @@ final class Walk {
         long active,end;
         int transitions;
         double[] down={Double.NaN,Double.NaN,Double.NaN},up=down.clone();
+        String source="";
         boolean loaded;
         Leg(String id,long t){key=id;start=t;}
         String desc(){return SitePoint.median(down);}
@@ -123,8 +124,11 @@ final class Walk {
         }
     }
     boolean apply(String key,double[] data){
+        return apply(key,data,"Rainbow");
+    }
+    boolean apply(String key,double[] data,String source){
         Leg l=calls.get(key);if(l==null||l.metrics.echo||SitePoint.count(l.up)>=SitePoint.count(data))return false;
-        l.up=data.clone();return true;
+        l.up=data.clone();l.source=source;return true;
     }
     void mark(long now,float[] pin,Reading r,String call){
         marks.add(new Mark(now,pin,call,r.valid(now)?r:null));
@@ -256,8 +260,8 @@ final class Walk {
             for(Alert a:alerts)w.write(String.join(";",utc(a.source.time),""+(a.source.time-start),""+(a.neighbor.time-a.since),a.source.eci,a.source.pci,a.source.freq,a.source.p,a.neighbor.pci,a.neighbor.freq,a.neighbor.p,""+a.delta)+"\n");
         }
         try(Writer w=SitePoint.out(dir,TABLES[5])){
-            w.write("\ufeffessai;utc;debut_ms;conversation_ms;etat;transitions;mos_desc;mos_mont;phrases_desc;phrases_mont;mos_ale;"+EchoMetrics.HEADER+"\n");
-            for(Leg l:calls.values())w.write(String.join(";",l.key,utc(l.start),""+(l.start-start),l.active>0&&l.end>0?""+(l.end-l.active):"",l.state(),""+l.transitions,l.desc(),l.mont(),""+SitePoint.count(l.down),""+SitePoint.count(l.up),l.metrics.ale,l.metrics.csv())+"\n");
+            w.write("\ufeffessai;utc;debut_ms;conversation_ms;etat;transitions;mos_desc;mos_mont;phrases_desc;phrases_mont;mos_ale;"+EchoMetrics.HEADER+";source_mont\n");
+            for(Leg l:calls.values())w.write(String.join(";",l.key,utc(l.start),""+(l.start-start),l.active>0&&l.end>0?""+(l.end-l.active):"",l.state(),""+l.transitions,l.desc(),l.mont(),""+SitePoint.count(l.down),""+SitePoint.count(l.up),l.metrics.ale,l.metrics.csv(),l.source)+"\n");
         }
     }
 }

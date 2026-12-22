@@ -1,11 +1,9 @@
 package fr.weaccess.terrain;
-import android.graphics.*;
 import java.util.*;
 import java.io.*;
 import java.time.Instant;
 import java.nio.charset.StandardCharsets;
 import static fr.weaccess.terrain.Survey.*;
-import static fr.weaccess.terrain.PlanReport.*;
 
 final class BenchLog {
     static final String[] TESTS={"TCP ↓","TCP ↑","UDP ↓","UDP ↑"};
@@ -119,47 +117,12 @@ final class BenchLog {
                 String prefix=String.join(";",a.when,a.name(),a.id,a.xy,a.route);
                 for(int i=0;i<4;i++)if(c.enabled(i)){
                     PerfClient.Result v=a.results[i];
-                    String status=v!=null?"OK":a.failures[i].isEmpty()?a.state:a.failures[i];
+                    String status=!a.failures[i].isEmpty()?a.failures[i]:v!=null?"OK":a.state;
                     w.write(String.join(";",a.times[i].isEmpty()?a.utc:a.times[i],prefix,a.radio[i].isEmpty()?a.cell:a.radio[i],TESTS[i],c.host,""+c.port,""+c.seconds,i>=2?""+c.rate:"",
                         v==null?"":f(v.mbps),v==null?"":f(v.jitterMs),v==null?"":f(v.loss),"","","","",safe(status))+"\n");
                 }
                 for(Echo e:a.echoes)w.write(String.join(";",a.utc,prefix,a.cell,"ICMP",e.target,"","","","","",f(e.loss()),f(e.mean()),f(e.p95()),""+e.sent,""+e.good.size(),e.sent>0?"OK":"indisponible")+"\n");
             }
-        }
-    }
-    int pages(){return runs.isEmpty()&&continuous.isEmpty()?0:Math.max(1,(runs.size()+3)/4);}
-    void report(RasterPdf doc,Survey survey,int start,int total)throws IOException{
-        for(int p=0;p<pages();p++){
-            Canvas c=doc.page();frame(c,survey,"Performances réseau",start+p,total);
-            c.drawText("PING ICMP    /    SESSION",36,120,tag);
-            c.drawText("Moyenne       P95       Pertes       Reçus / émis",308,120,small);
-            int y=140;
-            for(Echo e:continuous.values()){
-                c.drawText(clip(normal,e.target,260),36,y,normal);
-                c.drawText(num(e.mean())+" ms",308,y,normal);c.drawText(num(e.p95()),380,y,normal);
-                c.drawText(num(e.loss())+" %",433,y,normal);c.drawText(e.good.size()+" / "+e.sent,504,y,normal);
-                y+=17;
-            }
-            if(continuous.isEmpty())c.drawText("Aucune mesure de ping disponible",36,y,small);
-            for(int j=0;j<4&&p*4+j<runs.size();j++){
-                Run a=runs.get(p*4+j);y=193+j*129;
-                c.drawRoundRect(new RectF(36,y,559,y+121),7,7,paint(PALE,1,false));
-                c.drawText(a.name()+"    "+a.when+"    "+a.state,47,y+17,dark);
-                c.drawText(clip(small,a.route+"   ·   "+(a.config.tcp||a.config.udp?a.config.host+" / "+a.config.port:"Ping seul"),226),320,y+17,small);
-                c.drawText("Débit reçu (Mbit/s)",47,y+36,small);c.drawText("TCP",180,y+36,small);c.drawText("UDP",257,y+36,small);
-                c.drawText("Gigue UDP (ms)",331,y+36,small);c.drawText("Perte UDP (%)",447,y+36,small);
-                for(int k=0;k<2;k++){
-                    int yy=y+54+k*16;
-                    c.drawText(k==0?"↓   Descendant":"↑   Montant",47,yy,tag);
-                    c.drawText(a.mb(k),180,yy,dark);c.drawText(a.mb(k+2),257,yy,dark);
-                    c.drawText(a.j(k+2),331,yy,normal);c.drawText(a.loss(k+2),447,yy,normal);
-                }
-                c.drawText(clip(small,"PCI au départ   "+val(a.cell.split(";",-1)[0],"")+"    ·    "+(a.config.udp?"Cible UDP "+a.config.rate+" kbit/s    ·    ":"")+"Essai "+a.id,495),47,y+90,small);
-                c.drawText(clip(normal,!a.errors().isEmpty()?a.errors():a.echoes.length>0?a.echoes[0].summary():"Détail dans reseau.csv",495),47,y+108,normal);
-            }
-            c.drawText("Le ping de session inclut les phases de débit. Les temps sont exprimés en millisecondes.",36,729,small);
-            c.drawText("Un tiret indique une valeur indisponible. Le ZIP distingue les cibles et les phases de test.",36,749,small);
-            doc.finishPage();
         }
     }
 }

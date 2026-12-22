@@ -2,13 +2,22 @@
 
 Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Depuis la V2.8.0, l’icône porte le nom **QualiSignal**. Le paquet Android reste `fr.weaccess.terrain`. Installer la version signée par-dessus la précédente pour conserver les sessions et le coffre local.
 
-## V2.8.0 · Lecture rapide
+## V2.9.0 · Rapports et mesures
 
-- **Mesure** est l’accueil. La jauge affiche le MOS réseau estimé par Rainbow, avec le RTT moyen, la dernière gigue et les pertes disponibles. Les niveaux de la cellule sont les relevés courants du téléphone. Un tiret indique une valeur indisponible. Les repères de qualité (4 et 3,5) sont indicatifs.
+- **Export PDF et ZIP** propose les cartes disponibles pour la session. Les fiches regroupent les résultats radio, voix et réseau par point. Le PDF et ses tableaux sont préparés ensemble. En cas d’échec de la mise à jour, la version complète précédente reste exportable. Les rapports des versions antérieures restent disponibles.
+- **Plan** conserve les retours MOS en attente jusqu’au changement effectif d’image. Choisir **Attendre** pour les recevoir ou **Changer de plan** pour y renoncer une fois la nouvelle image chargée. Une annulation ou une image illisible laisse l’ancien parcours en place.
+- **Import du ZIP de la station** complète les notes par point ou par appel en marche et indique le nombre d’essais effectivement améliorés. Les notes retenues figurent dans `visqol.csv` et dans l’historique local après réouverture. Le chargement de l’historique se fait en arrière-plan.
+- **Réseau** utilise le total des datagrammes UDP émis dans chaque sens, y compris pour détecter les pertes en fin d’essai. Un compteur manquant ou incompatible produit une mesure partielle avec des pertes indisponibles.
+- **Android** utilise le gestionnaire de retour AndroidX et exclut les données privées de la sauvegarde et du transfert entre appareils. La compilation désactive le gestionnaire de confiance de débogage de Smack 4.4.8 qui acceptait tout certificat. Les connexions ordinaires gardent la validation TLS de la plateforme.
+
+### Lecture rapide
+
+- **Mesure** est l’accueil par défaut. Dans **Réglages → Écran d’accueil**, choisir l’un des cinq onglets. Ce choix est mémorisé pour le prochain démarrage et le bouton Retour. La jauge affiche le MOS réseau estimé par Rainbow, avec le RTT moyen, la dernière gigue et les pertes disponibles. Les niveaux de la cellule sont les relevés courants du téléphone. Un tiret indique une valeur indisponible. Les repères de qualité (4 et 3,5) sont indicatifs.
 - **Connexion Rainbow** ouvre la connexion. Les réglages du bandeau et **Compte Rainbow** permettent de choisir le serveur et d’accéder au MFA. Après connexion, **Lancer le test d’écho** prépare l’essai sur un mobile. Les tests à deux téléphones, le poste PBX et les statistiques détaillées sont accessibles par **Tests avancés**.
 - **Plan** permet de choisir une image et de basculer entre points fixes et marche. Pour les appels, démarrer une mesure, choisir **Appels sur plan**, puis le trajet. Toucher une position pour la sélectionner et confirmer avec **Lancer le test**. Sans appel ni test réseau armé, utiliser **Enregistrer le repère**. En marche, chaque toucher continue à poser directement un repère de passage.
 - **Voir le résultat** ouvre la fiche d’un essai voix. **Diagnostic radio** affiche les relevés horodatés du point et les cellules voisines. Un trait orange marque un changement de cellule observé. Les périodes sans mesure récente ne sont pas interpolées. **Retester ce point** crée une nouvelle mesure à la même position. Les essais précédents restent disponibles dans **Tous les points**.
-- **Radio**, **Réseau** et **Rapports** donnent accès aux informations LTE, aux tests de données et aux exports. Le drapeau sert à signaler un incident pendant le parcours. Le bouton **Arrêter** du bandeau clôt le parcours et prépare le rapport.
+- Dans **Radio**, le tableau sous **Cellule de service** indique le PCI, l’EARFCN, le RSRP (dBm) et le RSRQ (dB) de chaque voisine LTE publiée par le modem. **Réseau** et **Rapports** donnent accès aux tests de données et aux exports. Le drapeau sert à signaler un incident pendant le parcours. Le bouton **Arrêter** du bandeau clôt le parcours et prépare le rapport.
+- **Rapports → Supprimer tous les rapports → Tout supprimer** efface définitivement les sessions locales, leurs PDF, les mesures CSV, les notes ViSQOL et les enregistrements audio associés. Terminer la mesure et attendre les retours MOS, les calculs et les exports avant de confirmer. Les fichiers déjà exportés, les paramètres et les accès Rainbow sont conservés.
 
 ## V2.7.0 · Écho Rainbow expérimental
 
@@ -29,18 +38,18 @@ Le workflow [QualiSignal Android](https://github.com/weaccess/QualiSignal/action
 
 Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. L’artefact signed-… conserve l’APK et son empreinte pendant un jour. Cet essai ne crée ni tag ni release.
 
-Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.8.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
+Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.9.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
 
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v2.8.0 -m "QualiSignal 2.8.0"
-git push origin refs/tags/v2.8.0
+git tag -a v2.9.0 -m "QualiSignal 2.9.0"
+git push origin refs/tags/v2.9.0
 ```
 
 Le commit doit appartenir à `main`. Le workflow vérifie le numéro, exécute les tests, compile, signe, vérifie le certificat puis crée une nouvelle release avec l’APK, son fichier SHA-256 et les notes de version. Une release existante est conservée. Le tag doit être créé par un utilisateur autorisé, sans utiliser le jeton automatique d’un autre workflow.
 
-Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.8.0 testDebugUnitTest assembleRelease` en remplaçant le numéro par celui du tag souhaité.
+Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.9.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
 
 La signature nécessite les deux secrets d’environnement `ANDROID_KEYSTORE_B64` et `ANDROID_KEYSTORE_PASSWORD` dans `android-signing`. Réserver cet environnement à la branche `main` et aux tags `v*.*.*`. Les modifications du workflow et les droits de création de tags doivent rester sous le contrôle des mainteneurs de confiance. Ne jamais déposer de clé privée, de mot de passe ou d’identifiants Rainbow dans Git. Conserver une sauvegarde indépendante du fichier de signature et de son mot de passe.
 
@@ -109,7 +118,7 @@ Autoriser le port choisi en TCP et UDP. Prévoir un seul test simultané par ins
 
 ## Résultats réseau
 
-- **PDF** contient la synthèse ICMP par cible et des fiches de quatre essais par page. La fiche de point affiche la première cible ICMP ou un diagnostic d’erreur. Les autres cibles sont détaillées dans les fichiers du ZIP.
+- **PDF** commence par une synthèse de la session et des pings par cible. Chaque fiche regroupe les mesures voix, radio et réseau du même essai, avec les débits par sens, la gigue, les pertes UDP, les pings et les éventuelles erreurs. Les tests réseau seuls disposent de leur propre fiche.
 - **reseau.csv** contient une ligne par test et par cible, le repère, les coordonnées du plan, l’identifiant commun à l’appel, le contexte radio, l’heure UTC, le débit de réception en Mbit/s, la gigue en ms et les pertes en pourcentage. Le PCI dans la fiche réseau est observé au début du point. Chaque ligne de débit conserve aussi les données radio disponibles au début de la phase. Une mesure libre porte la mention Libre.
 - **ping.csv** conserve les mesures ICMP et leur phase pour distinguer repos, voix et charge. Une cible injoignable avec expiration est comptée en perte. Un refus d’accès à la commande ping, un échec DNS ou une réponse illisible sont classés indisponibles. L’absence de mesures valides ne vaut jamais 0 ms. Le P95 correspond au rang supérieur des temps de réponse reçus.
 - **CSV de session** complète la chronologie de la V2.4 avec RSSI, CQI et Timing Advance bruts, lorsque le téléphone les publie. Le RSSI est exprimé en dBm. Le Timing Advance reste un indice radio. Ne pas l’interpréter comme une distance précise en intérieur.
@@ -156,8 +165,10 @@ Le MOS descendant est disponible directement sur le mobile. Chaque station mesur
 
 ## Rapport et exports depuis le mobile
 
-- **Exporter PDF** produit les cartes MOS descendant, montant et minimum, un tableau par groupe de huit appels et des fiches de quatre points par page, suivis du bilan général, du journal et de la carte du RSRP. Un numéro identifie chaque position. Les repères radio manuels ne font pas partie des appels. Les couleurs du MOS sont indicatives. Vert à partir de 4, orange à partir de 3,5 et rouge en dessous. Un repère gris indique une note absente ou un simple point radio. Ces seuils restent à convenir avec le client.
-- **Exporter ZIP** ajoute au PDF les fichiers points.csv et cellules.csv pour les sessions comportant des tests sur le plan. Le premier réunit positions en pourcentage, identifiants, temps, états, notes par phrase et par sens, MOS minimum, origine du retour montant, MOS ALE, accès, cellule principale, niveaux, succession des PCI et nombre de voisines. Le second fournit une ligne par point et cellule observée avec les niveaux disponibles. Le ZIP contient également les enregistrements locaux. Le traiter comme un document sensible.
+- **Exporter PDF** ou **Exporter ZIP** ouvre la liste des sessions. Choisir la session, cocher les cartes à joindre au PDF et toucher **Continuer**. Décocher toutes les cartes pour ne garder que les bilans, les fiches et le journal. Ce choix s’applique uniquement à cet export. Les anciens rapports sans index de cartes sont exportés en entier.
+- **Cartes** propose uniquement les mesures disponibles sur le plan. Les flèches relient les points dans l’ordre des essais. Le trajet entre deux points est indicatif. Une seule page est produite par carte. Jusqu’à dix points, le comparatif figure sous le plan. Au-delà, le rapport regroupe jusqu’à 50 points par page de comparatif. En marche, la carte des transitions inclut le bilan de mobilité. Les repères gris indiquent une donnée absente. Les seuils de couleur sont indicatifs. Pour les MOS, le vert commence à 4 et l’orange à 3,5. Pour le RSRP, les seuils sont −95 et −105 dBm, pour le RSRQ −10 et −15 dB et pour le RSSNR 13 et 0 dB. La carte du minimum exige une note dans chaque sens au même point.
+- **Mesures par point** réunit quatre fiches par page. Le bandeau présente les scores voix. Les cellules LTE et les essais réseau sont affichés côte à côte. Deux essais au même emplacement conservent leurs numéros respectifs. Les coordonnées restent dans les CSV.
+- **Exporter ZIP** ajoute au PDF les fichiers points.csv et cellules.csv pour les sessions comportant des points fixes, y compris les repères radio manuels sans appel. Pour ces repères, les champs voix restent vides. Le premier réunit positions en pourcentage, identifiants, temps, états, notes par phrase et par sens, MOS minimum, origine du retour montant, MOS ALE, accès, cellule principale, niveaux, succession des PCI et nombre de voisines. Le second fournit une ligne par point et cellule observée avec les niveaux disponibles. Le ZIP contient également les enregistrements locaux. Le traiter comme un document sensible.
 - **Exporter CSV** seul conserve la chronologie brute. Les lignes MES d’un essai sur plan reprennent ses coordonnées. Les colonnes X et Y sont mesurées depuis le coin supérieur gauche de l’image, quelle que soit la position du zoom dans l’interface.
 
 ## Lecture des niveaux radio

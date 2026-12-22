@@ -1,5 +1,6 @@
 package fr.weaccess.terrain;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.location.LocationManager;
 import android.net.*;
 import android.os.*;
@@ -31,7 +32,7 @@ final class Radio {
         try{
             NetworkCapabilities nc=cm.getNetworkCapabilities(cm.getActiveNetwork());
             route=nc==null?"Hors ligne":nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)?"VPN":nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Mobile":"Autre";
-            if(ctx.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0){clear();status="Autoriser la position précise";return;}
+            if(ctx.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=PackageManager.PERMISSION_GRANTED){clear();status="Autoriser la position précise";return;}
             LocationManager lm=ctx.getSystemService(LocationManager.class);
             if(lm!=null&&!lm.isLocationEnabled()){clear();status="Activer la localisation du téléphone";return;}
             int sid=SubscriptionManager.getDefaultDataSubscriptionId();

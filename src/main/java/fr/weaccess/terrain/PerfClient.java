@@ -54,6 +54,30 @@ final class PerfClient implements Closeable {
         }
         int errors(){return highest-received;}
     }
+    // iperf3 reports the sender's datagram count, but only the highest
+    // sequence number and the gaps below it on the receiver (omit=0).
+    static double udpLoss(boolean down,int sent,Received rx,JSONObject remote,double elapsed){
+        long packets=remote.optLong("packets",-1);
+        long transmitted=down?packets:sent;
+        long highest=down?rx.highest:packets;
+        long gaps=down?rx.errors():remote.optLong("errors",-1);
+        if(transmitted<=0||highest<0||highest>transmitted||gaps<0||gaps>highest||
+            remote.optLong("omitted_packets",0)!=0||remote.optLong("omitted_errors",0)!=0)return Double.NaN;
+        // Allow for control round-trip time, but don't compare unrelated test windows.
+        if(remote.has("end_time")){
+            double duration=remote.optDouble("end_time")-remote.optDouble("start_time",0);
+            if(!Double.isFinite(duration)||duration<=0||Math.abs(duration-elapsed)>Math.max(.25,.1*elapsed))return Double.NaN;
+        }
+        return 100d*(transmitted-highest+gaps)/transmitted;
+    }
+    private void receive(DatagramPacket packet,ByteBuffer header,Received rx,long start,long wall)throws IOException{
+        packet.setLength(header.capacity());
+        udp.receive(packet);
+        if(packet.getLength()<12)return;
+        long now=(System.nanoTime()-start)/1000;
+        long stamp=1000000L*Integer.toUnsignedLong(header.getInt(0))+Integer.toUnsignedLong(header.getInt(4));
+        rx.add(header.getInt(8),packet.getLength(),(now+wall-stamp)/1e6);
+    }
     Result run(InetAddress addr,int port,boolean datagrams,boolean down,int seconds,int rateK)throws Exception{
         if(port<1||port>65535||seconds<1||seconds>15||rateK<64||rateK>20000||addr.isMulticastAddress()||addr.isAnyLocalAddress())throw new IllegalArgumentException();
         ScheduledFuture<?> deadline=timers.schedule(()->{timeout=true;close();},seconds+12,TimeUnit.SECONDS);
@@ -114,12 +138,7 @@ final class PerfClient implements Closeable {
                             bytes+=buf.length;
                         }
                     }else if(down){
-                        packet.setLength(buf.length);
-                        try{udp.receive(packet);}catch(SocketTimeoutException e){continue;}
-                        if(packet.getLength()<12)continue;
-                        long now=(System.nanoTime()-start)/1000;
-                        long stamp=1000000L*Integer.toUnsignedLong(header.getInt(0))+Integer.toUnsignedLong(header.getInt(4));
-                        r.add(header.getInt(8),packet.getLength(),(now+wall-stamp)/1e6);
+                        try{receive(packet,header,r,start,wall);}catch(SocketTimeoutException ignored){}
                     }else{
                         long due=start+(long)sent*DATAGRAM*8000000L/rateK;
                         long wait=Math.min(stop,due)-System.nanoTime();
@@ -134,6 +153,15 @@ final class PerfClient implements Closeable {
             double elapsed=(System.nanoTime()-start)/1e9;
             if(datagrams&&down)bytes=r.bytes;
             out.writeByte(4);expect(13);
+            if(datagrams&&down){
+                // The server stopped transmitting on TEST_END. Drain in-flight packets
+                // for loss accounting without extending the throughput interval.
+                long deadlineNs=System.nanoTime()+250_000_000L;
+                udp.setSoTimeout(50);
+                while(!cancelled&&System.nanoTime()<deadlineNs){
+                    try{receive(packet,header,r,start,wall);}catch(SocketTimeoutException e){break;}
+                }
+            }
             JSONObject stream=new JSONObject().put("id",1).put("bytes",bytes).put("start_time",0).put("end_time",elapsed)
                 .put("retransmits",-1).put("jitter",r.jitter).put("packets",down?r.highest:sent).put("errors",r.errors())
                 .put("omitted_packets",0).put("omitted_errors",0);
@@ -146,12 +174,10 @@ final class PerfClient implements Closeable {
             if(duration<=0)duration=elapsed;
             double jitter=Double.NaN,loss=Double.NaN;
             if(datagrams){
-                long n=down?r.highest:remote.getLong("packets"),lost=down?r.errors():remote.getLong("errors");
-                if(n<=0||lost<0||lost>n)throw new IOException("Aucun résultat UDP exploitable");
-                jitter=(down?r.jitter:remote.getDouble("jitter"))*1000;
-                loss=100d*lost/n;
+                loss=udpLoss(down,sent,r,remote,elapsed);
+                if(count>0)jitter=(down?r.jitter:remote.optDouble("jitter"))*1000;
             }
-            if(count<=0||!Double.isFinite(duration))throw new IOException("Réception nulle");
+            if(count<0||(count==0&&loss!=100)||!Double.isFinite(duration))throw new IOException("Réception nulle");
             return new Result(count*8e-6/duration,jitter,loss);
         }finally{deadline.cancel(false);close();}
     }

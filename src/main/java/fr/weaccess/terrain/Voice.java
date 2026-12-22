@@ -56,6 +56,7 @@ final class Voice {
     Walk walk;
     final Trial trial=new Trial();
     File root;
+    private Context scoringContext;
     boolean foreground,measuring;
     long cut,hangAt;
     String trace="";
@@ -85,7 +86,7 @@ final class Voice {
             pairedJid=c.getJid();
             this.automatic=automatic;
             if(automatic)relay.connect(sdk);
-            TestAudio.scoringContext=ctx.getApplicationContext();
+            scoringContext=ctx.getApplicationContext();
             trial.start(station,email,c.getId(),code,count,limit,pause,TestAudio.load(ctx,!station),now());
             event.accept((station?"Station armée":"Série terrain")+" · "+count+" essais max · "+limit+" s max");
             TestAudio.last="En attente du correspondant";
@@ -117,7 +118,7 @@ final class Voice {
             event.accept("Connexion et mesure au premier plan requises, hors appel");return;
         }
         try{
-            root=dir;automatic=false;TestAudio.scoringContext=ctx.getApplicationContext();
+            root=dir;automatic=false;scoringContext=ctx.getApplicationContext();
             trial.startEcho(plan,count,pause,TestAudio.load(ctx,true),now());
             event.accept("Écho ALE · "+current.label+" · "+count+" essais max · 20 s max");
             TestAudio.last="Écho audio prêt";
@@ -126,7 +127,7 @@ final class Voice {
     boolean startLeg(String key){
         if(!trial.echo){
             prepare(key);dial(false,trial.target,trial.limit);
-            if(!attempt){TestAudio.stop(false);relay.end(trial.key,false,now());trial.finish(false,false,now());trial.disarm();event.accept("Échec de numérotation");}
+            if(!attempt){TestAudio.stop(scoringContext,false);relay.end(trial.key,false,now());trial.finish(false,false,now());trial.disarm();event.accept("Échec de numérotation");}
             return attempt;
         }
         try{
@@ -204,7 +205,7 @@ final class Voice {
             catch(Exception e){trial.disarm();event.accept("Vérifier la libération de l’écho");}
             event.accept(reason+" · "+trial.key+" · MOS réseau "+(mos.isEmpty()?"indisponible":mos));
             ending=keep;
-            if(!keep)TestAudio.stop(false);
+            if(!keep)TestAudio.stop(scoringContext,false);
             finished();
             state=reason;previous=state;
         }
@@ -318,6 +319,17 @@ final class Voice {
         if(trial.armed)trial.disarm();
         if(inCall||attempt||trial.engaged)stopLeg("Arrêt demandé");
     }
+    void destroy(){
+        end();
+        // No more ticks will observe the asynchronous hang-up. Discard this
+        // interrupted capture and keep the microphone muted until the SDK is idle.
+        TestAudio audio=TestAudio.current;
+        if(trial.engaged&&audio!=null&&trial.key.equals(audio.key)){
+            TestAudio.silenceTail=true;
+            TestAudio.stop(scoringContext,false);
+        }
+        relay.clear();
+    }
     void stopLeg(String why){
         if(echoRun!=null){echoRun.close(why,why.startsWith("Limite")&&activeAt>0);return;}
         if(!ending)event.accept(why);
@@ -340,7 +352,7 @@ final class Voice {
         long duration=ok?now()-activeAt:0;
         event.accept((ending?"Fin demandée":"Fin distante · cause à vérifier")+(ok?" · "+duration+" ms":" · sans conversation"));
         if(trial.engaged){
-            TestAudio.stop(ok);
+            TestAudio.stop(scoringContext,ok);
             if(!trial.echo)relay.end(trial.key,ok,now());
             event.accept("Bilan "+trial.key+" · "+(ok?"conversation "+duration+" ms":"échec")+" · MOS ALE "+(mos.isEmpty()?"indisponible":mos));
             trial.finish(ok,ending,now());
@@ -382,14 +394,14 @@ final class Voice {
             for(WebRTCCall c:cps)if(c.isEchoTestCall()){
                 rtc.hangupCall(c);return;
             }
-            TestAudio.silenceTail=false;
+            if(cps.isEmpty()&&pbx==null)TestAudio.silenceTail=false;
             call=pbx==null?null:pbx.getWebRTCCall();
             if(call==null&&!cps.isEmpty())call=cps.get(0);
             if(trial.engaged&&!trial.sid.isEmpty()){
                 call=rtc.getCallBySid(trial.sid);
                 if(call==null){finished();return;}
                 if(pbx!=null||cps.size()!=1||(!ending&&!paired(call))){
-                    pbx=null;TestAudio.stop(false);trial.disarm();stopLeg("Fin de l’essai · contexte média modifié");return;
+                    pbx=null;TestAudio.stop(scoringContext,false);trial.disarm();stopLeg("Fin de l’essai · contexte média modifié");return;
                 }
             }
             MediaState st=pbx!=null?pbx.getState():(call!=null?call.getState():null);
@@ -401,7 +413,7 @@ final class Voice {
             }
             if(trial.engaged&&trial.sid.isEmpty()&&inCall){
                 if(cps.size()!=1||pbx!=null||!paired(call)||incoming){
-                    TestAudio.stop(false);relay.end(trial.key,false,now());trial.disarm();trial.finish(false,false,now());
+                    TestAudio.stop(scoringContext,false);relay.end(trial.key,false,now());trial.disarm();trial.finish(false,false,now());
                     event.accept("Essai annulé · appel concurrent ou identité différente");
                     attempt=false;if(!incoming)stopLeg("Libération de l’appel sortant");return;
                 }
@@ -420,7 +432,7 @@ final class Voice {
             else if(!ending&&attempt&&now()>=deadline)stopLeg("Pas de décroché dans le délai");
             if(trial.engaged&&activeAt>0&&!ending&&now()-activeAt>6500){
                 TestAudio a=TestAudio.current;
-                if(a==null||!a.accepted||a.invalid||a.emitted==0){trial.disarm();TestAudio.stop(false);stopLeg("Pilote audio absent · vérifier les deux V2");}
+                if(a==null||!a.accepted||a.invalid||a.emitted==0){trial.disarm();TestAudio.stop(scoringContext,false);stopLeg("Pilote audio absent · vérifier les deux V2");}
             }
             schedule();
             if(echoRun!=null)return;

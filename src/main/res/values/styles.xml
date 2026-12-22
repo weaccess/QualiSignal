@@ -1,5 +1,6 @@
 <resources>
-<style name="Field" parent="android:style/Theme.Material.Light.NoActionBar">
+<style name="Field" parent="Theme.AppCompat.Light.NoActionBar">
+ <item name="colorAccent">#006F64</item>
  <item name="android:windowBackground">#F3F7F8</item>
  <item name="android:fontFamily">sans</item>
  <item name="android:colorAccent">#006F64</item>

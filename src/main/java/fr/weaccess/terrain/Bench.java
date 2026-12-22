@@ -140,6 +140,7 @@ final class Bench {
     }
     void complete(Run current,int n,PerfClient.Result result,String why){
         if(run!=current)return;
+        if(n>=2&&result!=null&&!Double.isFinite(result.loss))why="Pertes UDP indisponibles · compteurs incomplets ou incompatibles";
         client=null;run.results[n]=result;run.failures[n]=why;
         a.survey.event(current.name()+" · "+TESTS[n]+" · "+(result!=null?f(result.mbps)+" Mbit/s":why));
         if(result==null&&(why.startsWith("DNS")||why.startsWith("Connexion")||why.startsWith("Pas de route")||why.contains("occupé"))){

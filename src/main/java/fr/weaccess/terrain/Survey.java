@@ -16,8 +16,37 @@ final class Survey {
     final ArrayList<String> logs=new ArrayList<>();
     final ArrayList<float[]> points=new ArrayList<>();
     final ArrayList<SitePoint> sites=new ArrayList<>();
+    final ArrayList<SitePoint> radioPoints=new ArrayList<>();
     SitePoint pending;
     File directory(){return new File(root,base);}
+    List<SitePoint> fixedPoints(){
+        List<SitePoint> ordered=new ArrayList<>(sites);
+        ordered.addAll(radioPoints);
+        ordered.sort(Comparator.comparingInt(p->p.number));
+        return ordered;
+    }
+    // Mutate only on the main thread. The undo list lives until publication so
+    // a failed import can be retried without losing the previous values.
+    List<Runnable> applyStation(Map<String,double[]> data){
+        List<Runnable> undo=new ArrayList<>();
+        for(SitePoint p:sites){
+            double[] values=data.get(p.key);
+            if(values==null||SitePoint.count(values)==0)continue;
+            double[] old=p.up.clone();
+            String source=p.source;
+            if(p.apply(values,"ZIP"))undo.add(()->{
+                System.arraycopy(old,0,p.up,0,old.length);p.source=source;p.updatePin();
+            });
+        }
+        for(Walk.Leg leg:walk.calls.values()){
+            double[] values=data.get(leg.key);
+            if(values==null)continue;
+            double[] old=leg.up;
+            String source=leg.source;
+            if(walk.apply(leg.key,values,"ZIP"))undo.add(()->{leg.up=old;leg.source=source;});
+        }
+        return undo;
+    }
     SitePoint markCall(float x,float y,Radio r,String id){
         long t=Voice.now();
         SitePoint a=new SitePoint(points.size()+1,x,y,id,now(),t);
@@ -46,6 +75,9 @@ final class Survey {
     String name="",base="",lastKey="",lastPci="",lastRoute="",lastData="",when="",error="",lastRaw="";
     File file;
     BufferedWriter writer;
+    // Writers are opened and closed on the main thread. Two windows can share filesDir.
+    private static int openWriters;
+    static boolean recording(){return openWriters>0;}
     int rows,changes,markers,good,fresh;
     double sum=0;int worst=0;
     long start,elapsed,prevTs=-1,prevStats=-1;
@@ -58,9 +90,11 @@ final class Survey {
     String now(){return fmt(running()?Voice.now()-start:elapsed);}
     static String safe(String str){String s=str.replace(';',',').replaceAll("[\\r\\n\\t\"]"," ").trim();return s.matches("^[=+@-].*")?"'"+s:s;}
     void begin(String label) throws IOException{
+        if(running())throw new IOException("Session déjà ouverte");
         name=safe(label);when=LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm:ss"));
         base="Terrain_"+LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"));
         file=new File(root,base+".csv");writer=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file),StandardCharsets.UTF_8));
+        openWriters++;
         writer.write("\ufeffutc;t_ms;type;parcours;evenement;route;sim_data;plmn;tac;eci;pci;earfcn;bande;rsrp_dbm;rsrq_db;rssnr_android_db;age_radio_ms;voisins;appel;media;codec;mos_ale_moyen_appel;qualite_ale;rtt_ale_moy_ms;buffer_ale_moy_ms;rtt_rtcp_ms;jitter_rtp_ms;rx_cumul;perdus_cumul;rejetes_cumul;perte_intervalle_pct;echantillons_cumul;masques_cumul;masquage_intervalle_pct;interruptions_cumul;duree_interruptions_cumul_ms;age_stats_ms;x_plan_pct;y_plan_pct;terminal;android;latitude;longitude;precision_m;age_position_ms;numero_releve_ale;essai;role;temps_audio_ms;rssi_dbm;cqi;timing_advance\n");
         start=Voice.now();event("Début · "+name);
     }
@@ -73,7 +107,11 @@ final class Survey {
         }
     }
     void finish(){if(!running())return;elapsed=Voice.now()-start;event("Fin de session");close();}
-    void close(){try{if(writer!=null)writer.close();}catch(IOException e){error="Échec d’écriture";}writer=null;}
+    void close(){
+        if(writer==null)return;
+        try{writer.close();}catch(IOException e){error="Échec d’écriture";}
+        finally{writer=null;openWriters--;}
+    }
     void save(String type,String msg,String x,String y){
         if(!running())return;
         try{
@@ -85,13 +123,28 @@ final class Survey {
     }
     String extraRadio=";;";
     String geo=";;;",statsId=";;;";
-    void point(float x,float y,Radio r){
-        int signal=r.age()>=0&&r.age()<=5000&&!r.rsrp.isEmpty()?Integer.parseInt(r.rsrp):0;
-        points.add(new float[]{x,y,signal});
+    SitePoint point(float x,float y,Radio r){
+        long time=Voice.now();
+        SitePoint point=new SitePoint(points.size()+1,x,y,Trial.id(),now(),time);
+        point.state="Repère radio";point.manual=true;
+        SitePoint.Reading cell=r.reading();
+        if(cell.valid(time)){
+            point.spot=cell;
+            if(!cell.p.isEmpty())point.pin[2]=Float.parseFloat(cell.p);
+        }
+        if(!walk.enabled){
+            for(SitePoint.Reading neighbor:r.cells){
+                if(neighbor.valid(time))point.nearby.computeIfAbsent(neighbor.freq+"/"+neighbor.pci,
+                    key->new SitePoint.Cell(neighbor)).add(neighbor);
+            }
+            radioPoints.add(point);
+        }
+        points.add(point.pin);
         String msg="Repère "+points.size()+" · PCI "+r.pci;
         String line=now()+"   "+msg;
         logs.add(0,line);if(logs.size()>80)logs.remove(logs.size()-1);
         save("POINT",msg,Voice.num(x*100,3),Voice.num(y*100,3));
+        return point;
     }
     String current="",feed="";
     void sample(Radio r,Voice v,android.location.Location gps){
@@ -153,46 +206,68 @@ final class Survey {
     }
     static String clip(Paint p,String s,int w){return p.measureText(s)>w?s.substring(0,p.breakText(s,true,w-13,null))+"…":s;}
     void pdf(Bitmap plan)throws IOException{
-        SitePoint.export(directory(),sites);
-        net.export(directory());walk.export(directory());
-        int extra=PlanReport.pages(this)+net.pages()+WalkReport.pages(walk);
-        int pages=extra+1+(plan!=null&&points.size()>0?1:0)+(events.size()+26)/27;
-        File temp=new File(root,base+".pdf.part");
-        try(RasterPdf doc=new RasterPdf(temp,pages)){
-        Paint bold=paint(INK,16,true),txt=paint(INK,11,false),small=paint(GRAY,10,false),tag=paint(TEAL,11,true);
-        PlanReport.write(doc,this,plan,pages);
-        net.report(doc,this,PlanReport.pages(this)+1,pages);
-        WalkReport.render(doc,this,plan,PlanReport.pages(this)+net.pages()+1,pages);
-        for(int i=1+extra;i<=pages;i++){
-            Canvas c=doc.page();c.drawColor(PAPER);
-            c.drawRect(0,0,595,6,paint(TEAL,1,false));c.drawText("WEACCESS    /    TERRAIN     •     LTE    +    VOIX",36,42,tag);c.drawText(when,429,42,small);
-            c.drawText(clip(bold,name,520),36,81,bold);
-            c.drawText(Build.MANUFACTURER+" "+Build.MODEL+"    ·    Android "+Build.VERSION.RELEASE+"    ·    Terrain "+BuildConfig.VERSION_NAME,36,103,small);
-            if(i==1+extra){
-                int y=146;
-                for(String[] pair:results()){
-                    c.drawRect(35,y-18,556,y+12,paint(0xffeff5f6,1,false));c.drawText(pair[0],45,y+2,txt);c.drawText(pair[1],402,y+2,tag);y+=36;
+        ReportStore.publish(this,plan);
+    }
+    void writeReport(Bitmap plan,File tables,File temp)throws IOException{
+        SitePoint.export(tables,fixedPoints());
+        net.export(tables);walk.export(tables);
+        LocalScore.snapshot(this,tables);
+        PlanReport report=new PlanReport(this,plan);
+        int pages=1+report.pages()+WalkReport.pages(walk)+(events.size()+26)/27;
+        try(OutputStream stream=new FileOutputStream(temp);
+            RasterPdf doc=new RasterPdf(stream,pages,report.mapNames(),tables.getName())){
+            Canvas summary=doc.page();
+            PlanReport.frame(summary,this,"Synthèse de la session");
+            summary.drawText(Build.MANUFACTURER+" "+Build.MODEL+"    ·    Android "+Build.VERSION.RELEASE,36,117,PlanReport.small);
+            String[][] metrics=results();
+            for(int i=0;i<metrics.length;i++){
+                int x=36+(i%2)*265,y=132+(i/2)*56;
+                summary.drawRoundRect(x,y,x+258,y+49,5,5,paint(PlanReport.PALE,1,false));
+                summary.drawText(metrics[i][0],x+11,y+17,PlanReport.small);
+                summary.drawText(clip(PlanReport.heading,metrics[i][1],235),x+11,y+39,PlanReport.heading);
+            }
+            if(!net.continuous.isEmpty()){
+                String[] headers={"Ping de session","Moyenne (ms)","P95 (ms)","Pertes (%)","Reçus / émis"};
+                int[] columns={45,240,330,401,475};
+                summary.drawRect(36,478,559,502,paint(INK,1,false));
+                for(int i=0;i<headers.length;i++)summary.drawText(headers[i],columns[i],494,paint(PAPER,10,true));
+                int y=520;
+                for(BenchLog.Echo echo:net.continuous.values()){
+                    summary.drawText(clip(PlanReport.normal,echo.target,185),columns[0],y,PlanReport.normal);
+                    summary.drawText(BenchLog.num(echo.mean()),columns[1],y,PlanReport.normal);
+                    summary.drawText(BenchLog.num(echo.p95()),columns[2],y,PlanReport.normal);
+                    summary.drawText(BenchLog.num(echo.loss()),columns[3],y,PlanReport.normal);
+                    summary.drawText(echo.good.size()+" / "+echo.sent,columns[4],y,PlanReport.normal);
+                    y+=20;
                 }
-                c.drawText("Interprétation",36,615,bold);
-                String[] notes={"Le MOS ALE est une estimation réseau cumulée par appel. ViSQOL est calculé séparément.",
+                summary.drawText("Le ping de session inclut les phases de débit.",36,584,PlanReport.small);
+            }
+            summary.drawText("Interprétation",36,615,paint(INK,16,true));
+            String[] notes={"Le MOS ALE est une estimation réseau cumulée par appel. ViSQOL est calculé séparément.",
                 "Le signal est compté une fois par horodatage radio, avec une ancienneté maximale de 5 s.",
                 "Un changement de cellule doit être confirmé dans les traces réseau pour établir un handover.",
                 "Les maxima par intervalle utilisent les écarts entre compteurs WebRTC successifs.",
                 "Un tiret indique une valeur indisponible. Le CSV fournit les horodatages UTC et le détail.",
                 "Une position GPS peut être ancienne. Consulter son âge et sa précision dans le CSV."};
-                for(int n=0;n<notes.length;n++)c.drawText(notes[n],36,644+n*19,small);
-            }else if(i==pages&&plan!=null&&!points.isEmpty()){
-                c.drawText("Couverture LTE · RSRP par point",36,140,bold); Plot.map(c,plan,new RectF(36,164,559,719),points,1);
-                c.drawText("Vert ≥ −95 dBm     •     Orange ≥ −105 dBm     •     Rouge < −105 dBm     •     Gris sans relevé",36,750,small);
-            }else{
-                c.drawText("Journal des événements",36,142,bold);
-                int start=(i-extra-2)*27;
-                for(int n=start;n<Math.min(start+27,events.size());n++)c.drawText(clip(txt,events.get(n),519),36,174+(n-start)*22,txt);
-                if(events.size()==2000)c.drawText("Limité à 2 000 événements. Voir le CSV pour la suite.",36,780,small);
+            for(int n=0;n<notes.length;n++)summary.drawText(notes[n],36,644+n*19,PlanReport.small);
+            if(walk.enabled){
+                String mobility="Marche    ·    "+walk.changes.size()+" transitions    ·    "+walk.activeChanges+
+                    " en appel    ·    "+walk.returns+" retours rapides    ·    "+walk.breaks+" ruptures de suivi";
+                summary.drawText(clip(PlanReport.tag,mobility,522),36,770,PlanReport.tag);
             }
-            c.drawText("Mesures terrain     /     Document de travail",36,810,small);c.drawText(i+" / "+pages,520,810,small);doc.finishPage();
+            doc.finishPage();
+
+            report.write(doc);
+            WalkReport.render(doc,this);
+            for(int start=0;start<events.size();start+=27){
+                Canvas c=doc.page();
+                PlanReport.frame(c,this,"Journal des événements");
+                Paint text=paint(INK,11,false);
+                for(int n=start;n<Math.min(start+27,events.size());n++)
+                    c.drawText(clip(text,events.get(n),519),36,133+(n-start)*23,text);
+                if(events.size()==2000)c.drawText("Limité à 2 000 événements. Voir le CSV pour la suite.",36,765,PlanReport.small);
+                doc.finishPage();
+            }
         }
-        }
-        if(!temp.renameTo(new File(root,base+".pdf")))throw new IOException("Remplacement du PDF impossible");
     }
 }

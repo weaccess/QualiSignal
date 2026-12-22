@@ -56,20 +56,26 @@ final class FieldArt {
         public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
     static final class EmptyPlan extends View {
-        EmptyPlan(Context c){super(c);setContentDescription("Importer une image du bâtiment");}
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path pin=new Path();
+        private static final float[] WALLS={-77,-4,-57,-4,-44,-4,-30,-4,-30,-40,-30,-4,-30,45,-30,20,-30,20,-50,20,-63,20,-77,20,9,45,9,12,9,12,34,12,47,12,76,12,49,-40,49,-12,49,-12,76,-12};
+        EmptyPlan(Context c){
+            super(c);setContentDescription("Importer une image du bâtiment");
+            pin.moveTo(20,15);pin.cubicTo(12,5,-4,-10,-4,-23);pin.cubicTo(-4,-56,44,-56,44,-23);pin.cubicTo(44,-10,28,5,20,15);
+        }
         protected void onDraw(Canvas c){
             super.onDraw(c);
             c.save();float f=Math.min(getWidth()/320f,getHeight()/168f);
             c.translate(getWidth()/2f,getHeight()/2f);c.scale(f,f);
-            Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setColor(0xffc7e2df);
+            p.setStyle(Paint.Style.FILL);p.setColor(0xffc7e2df);
             for(int x=-10;x<=10;x++)for(int y=-5;y<=5;y++)c.drawCircle(x*16,y*16,1.3f,p);
             c.rotate(-6);p.setColor(0xffc7e4dc);c.drawRoundRect(-84,-44,93,64,7,7,p);
             p.setColor(Color.WHITE);c.drawRoundRect(-89,-51,88,57,7,7,p);
             p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(3);p.setColor(0xff507d80);
             c.drawRect(-77,-40,76,45,p);
-            c.drawLines(new float[]{-77,-4,-57,-4,-44,-4,-30,-4,-30,-40,-30,-4,-30,45,-30,20,-30,20,-50,20,-63,20,-77,20,9,45,9,12,9,12,34,12,47,12,76,12,49,-40,49,-12,49,-12,76,-12},p);
+            c.drawLines(WALLS,p);
             c.rotate(6);p.setStyle(Paint.Style.FILL);p.setColor(MINT);
-            Path pin=new Path();pin.moveTo(20,15);pin.cubicTo(12,5,-4,-10,-4,-23);pin.cubicTo(-4,-56,44,-56,44,-23);pin.cubicTo(44,-10,28,5,20,15);c.drawPath(pin,p);
+            c.drawPath(pin,p);
             p.setColor(Color.WHITE);c.drawCircle(20,-23,8,p);c.restore();
         }
     }
@@ -78,12 +84,15 @@ final class FieldArt {
     static final class Trace extends View {
         final SitePoint point;
         final float d;
-        Trace(Context c,SitePoint s){super(c);point=s;d=getResources().getDisplayMetrics().density;setContentDescription("Historique RSRP et changements de cellule du point "+s.number);}
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        public Trace(Context c){this(c,null);}
+        Trace(Context c,SitePoint s){super(c);point=s;d=getResources().getDisplayMetrics().density;if(s!=null)setContentDescription("Historique RSRP et changements de cellule du point "+s.number);}
         protected void onDraw(Canvas c){
             super.onDraw(c);
+            if(point==null)return;
             List<SitePoint.Reading> rows=point.timeline;
             float w=getWidth()/d-5,h=getHeight()/d-25;
-            Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setTextSize(12);p.setStrokeWidth(1);
+            p.setTextSize(12);p.setStrokeWidth(1);p.setTextAlign(Paint.Align.LEFT);
             c.save();c.scale(d,d);
             for(int i=0;i<4;i++){
                 float y=12+(h-12)*i/3;p.setColor(0xff304453);c.drawLine(41,y,w,y,p);

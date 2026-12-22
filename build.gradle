@@ -9,7 +9,7 @@ apply plugin: 'com.android.application'
 
 // The release workflow supplies the semantic version of the Git tag.
 // Keep the original Android code for local 2.6.0 builds.
-def appVersion = providers.gradleProperty('qualisignalVersion').getOrElse('2.8.0')
+def appVersion = providers.gradleProperty('qualisignalVersion').getOrElse('2.9.0')
 if (!(appVersion ==~ /(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}/)) {
     throw new GradleException('Version attendue au format X.Y.Z (0 à 999 par composant)')
 }
@@ -35,6 +35,8 @@ android {
  packaging { jniLibs { useLegacyPackaging = true }; resources { excludes += ['META-INF/LICENSE*','META-INF/NOTICE*','META-INF/DEPENDENCIES','META-INF/INDEX.LIST','META-INF/*.kotlin_module','META-INF/versions/9/OSGI-INF/MANIFEST.MF'] } }
 }
 dependencies {
+ implementation 'androidx.activity:activity:1.8.0'
+ implementation 'androidx.appcompat:appcompat:1.8.0'
  implementation('com.ale:rainbowsdk:2.83.0') { exclude group: 'OTLite.sdk' }
  // Rainbow already brings the full LiteRT runtime. Expose both Java APIs to javac.
  implementation('com.google.ai.edge.litert:litert:2.2.0') { transitive = false }
@@ -59,11 +61,78 @@ tasks.withType(Test).configureEach {
 tasks.register('resolveTests') {doLast { configurations.debugUnitTestRuntimeClasspath.files.each {println it.name} }}
 android { lint { checkReleaseBuilds = true } }
 
-// Chain the two public audio callbacks of libwebrtc m146 in the app build only.
-// The Rainbow SDK, its native libraries and the original Maven archives stay intact.
 import com.android.build.api.instrumentation.*
 import org.objectweb.asm.*
+import org.gradle.api.artifacts.transform.*
+import java.util.zip.*
 
+// Smack ships an optional debugging trust manager with two empty checks.
+// Disable that opt-in path without altering normal Android certificate checks.
+// Transform the dependency itself so lint, tests and both APKs use the same code.
+class RejectUnverifiedPeers extends ClassVisitor {
+    int patched
+    RejectUnverifiedPeers(ClassVisitor next) { super(Opcodes.ASM9, next) }
+    @Override MethodVisitor visitMethod(int access,String name,String desc,String sig,String[] ex) {
+        def mv = super.visitMethod(access,name,desc,sig,ex)
+        if (!(name in ['checkClientTrusted','checkServerTrusted']) ||
+            desc != '([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V') return mv
+        String exception = 'java/security/cert/CertificateException'
+        mv.visitCode()
+        mv.visitTypeInsn(Opcodes.NEW,exception)
+        mv.visitInsn(Opcodes.DUP)
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL,exception,'<init>','()V',false)
+        mv.visitInsn(Opcodes.ATHROW)
+        mv.visitMaxs(2,3)
+        mv.visitEnd()
+        patched++
+        return null
+    }
+}
+
+@CacheableTransform
+abstract class SecureSmack implements TransformAction<TransformParameters.None> {
+    @InputArtifact @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract Provider<FileSystemLocation> getInputArtifact()
+    @Override void transform(TransformOutputs outputs) {
+        File input = inputArtifact.get().asFile
+        if (!input.name.startsWith('smack-core-')) {
+            outputs.file(input)
+            return
+        }
+        if (input.name != 'smack-core-4.4.8.jar') throw new GradleException('Revalider la configuration TLS de Smack')
+        def writer = new ClassWriter(0)
+        def visitor = new RejectUnverifiedPeers(writer)
+        new ZipFile(input).withCloseable { jar ->
+            new ZipOutputStream(outputs.file(input.name).newOutputStream()).withCloseable { out ->
+                jar.entries().each { entry ->
+                    def copy = new ZipEntry(entry.name)
+                    copy.time = entry.time
+                    out.putNextEntry(copy)
+                    jar.getInputStream(entry).withCloseable { stream ->
+                        if (entry.name == 'org/jivesoftware/smack/util/TLSUtils$AcceptAllTrustManager.class') {
+                            new ClassReader(stream).accept(visitor,0)
+                            out.write(writer.toByteArray())
+                        } else stream.transferTo(out)
+                    }
+                    out.closeEntry()
+                }
+            }
+        }
+        if (visitor.patched != 2) throw new GradleException('Revalider les contrôles TLS de Smack')
+    }
+}
+def secureTls = org.gradle.api.attributes.Attribute.of('fr.weaccess.qualisignal.secureTls', Boolean)
+dependencies.artifactTypes.getByName('jar').attributes.attribute(secureTls,false)
+dependencies.registerTransform(SecureSmack) {
+    from.attribute(secureTls,false).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'jar')
+    to.attribute(secureTls,true).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'jar')
+}
+configurations.configureEach {
+    if (canBeResolved) attributes.attribute(secureTls,true)
+}
+
+// Chain the two public audio callbacks of libwebrtc m146 in the app build only.
+// The Rainbow SDK, its native libraries and the original Maven archives stay intact.
 abstract class TerrainAudioFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
     boolean isInstrumentable(ClassData data) {
         data.className in ['org.webrtc.audio.JavaAudioDeviceModule$Builder','com.ale.rainbowsdk.echotest.manager.EchoTestMgr']

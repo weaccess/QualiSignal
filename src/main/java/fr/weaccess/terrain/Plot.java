@@ -25,7 +25,9 @@ final class Plot extends View {
         shiftX=Math.min(x,Math.max(-x,shiftX));shiftY=Math.min(y,Math.max(-y,shiftY));
     }
     RectF area;
+    private final RectF bounds=new RectF();
     java.util.function.BiConsumer<Float,Float> tap;
+    public Plot(Context c){this(c,false);}
     Plot(Context c,boolean plan){super(c);d=getResources().getDisplayMetrics().density;floor=plan;setClickable(plan);
         if(plan)pinch=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             public boolean onScale(ScaleGestureDetector g){
@@ -50,7 +52,7 @@ final class Plot extends View {
                 c.drawText("Importer un plan pour commencer",w/2,h/2,msg);
             }else {
                 float dx=w*(1-zoom)/2,dy=h*(1-zoom)/2;
-                RectF bounds=new RectF(dx,dy,w-dx,h-dy);bounds.offset(shiftX,shiftY);
+                bounds.set(dx,dy,w-dx,h-dy);bounds.offset(shiftX,shiftY);
                 area=walking?WalkReport.map(c,image,bounds,d,data.walk):map(c,image,bounds,data.points,d,layer);
                 if(selected!=null){
                     float x=area.left+selected[0]*area.width(),y=area.top+selected[1]*area.height();
@@ -80,17 +82,21 @@ final class Plot extends View {
         return map(c,img,bounds,points,scale,RSRP);
     }
     static RectF map(Canvas c,Bitmap img,RectF bounds,List<float[]> points,float scale,int layer){
+        return map(c,img,bounds,points,scale,layer,null);
+    }
+    static RectF map(Canvas c,Bitmap img,RectF bounds,List<float[]> points,float scale,int layer,int[] reportColors){
         boolean mos=layer!=RSRP;
         float factor=Math.min(bounds.width()/img.getWidth(),bounds.height()/img.getHeight());
         float hw=img.getWidth()*factor/2,hh=img.getHeight()*factor/2;
         RectF r=new RectF(bounds.centerX()-hw,bounds.centerY()-hh,bounds.centerX()+hw,bounds.centerY()+hh);
         c.drawBitmap(img,null,r,new Paint(Paint.FILTER_BITMAP_FLAG));
         Paint p=Survey.paint(0xff0a2133,(int)(10*scale),true);p.setTextAlign(Paint.Align.CENTER);
+        if(reportColors!=null)route(c,r,points,scale);
         float px=-1,py=0;int i=0;
         for(float[] point:points){
             float x=r.left+point[0]*r.width(),y=r.top+point[1]*r.height();
-            p.setColor(0xff0f273b);p.setStrokeWidth(2*scale);if(!mos&&px>=0)c.drawLine(px,py,x,y,p);
-            int color=mos?quality(score(point,layer)):signal(Math.round(point[2]));
+            p.setColor(0xff0f273b);p.setStrokeWidth(2*scale);if(reportColors==null&&!mos&&px>=0)c.drawLine(px,py,x,y,p);
+            int color=reportColors!=null?reportColors[i]:mos?quality(score(point,layer)):signal(Math.round(point[2]));
             float radius=(i>=99?13:11)*scale;
             float ax=x,ay=y;
             if(r.width()>2*radius&&r.height()>2*radius){
@@ -99,9 +105,35 @@ final class Plot extends View {
             }
             c.drawLine(ax,ay,x,y,p);
             c.drawCircle(x,y,radius,p);p.setColor(color);c.drawCircle(x,y,radius-1.6f*scale,p);
-            p.setColor(0xff0a2033);c.drawText(""+(++i),x,y+3*scale,p);px=x;py=y;
+            p.setColor(reportColors==null?0xff0a2033:Color.WHITE);c.drawText(""+(++i),x,y+3*scale,p);px=x;py=y;
         }
         return r;
+    }
+    // Draw the route first so later segments never cover point numbers.
+    private static void route(Canvas c,RectF area,List<float[]> points,float scale){
+        Path path=new Path();
+        for(int i=1;i<points.size();i++){
+            float[] from=points.get(i-1),to=points.get(i);
+            float x=area.left+from[0]*area.width(),y=area.top+from[1]*area.height();
+            float dx=(to[0]-from[0])*area.width(),dy=(to[1]-from[1])*area.height();
+            path.moveTo(x,y);
+            path.lineTo(x+dx,y+dy);
+            float length=(float)Math.hypot(dx,dy);
+            if(length<36*scale)continue;
+            float midX=x+dx/2,midY=y+dy/2;
+            float ux=scale*dx/length,uy=scale*dy/length;
+            path.moveTo(midX-5*ux-3*uy,midY-5*uy+3*ux);
+            path.lineTo(midX,midY);
+            path.lineTo(midX-5*ux+3*uy,midY-5*uy-3*ux);
+        }
+        Paint pen=Survey.paint(Color.WHITE,1,false);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setStrokeWidth(4*scale);
+        c.drawPath(path,pen);
+        pen.setColor(0xff2463bb);
+        pen.setStrokeWidth(2*scale);
+        c.drawPath(path,pen);
     }
     float[] selected;
     void zoomBy(float factor){float last=zoom;zoom=Math.max(1,Math.min(6,zoom*factor));shiftX*=zoom/last;shiftY*=zoom/last;constrain();invalidate();}

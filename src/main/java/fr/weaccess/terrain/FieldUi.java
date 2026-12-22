@@ -14,6 +14,9 @@ import static fr.weaccess.terrain.FieldArt.*;
 final class FieldUi {
     final MainActivity a;
     final PointUi points;
+    static final int[] TAB_ORDER={1,2,0,4,3};
+    LinearLayout neighborTable;
+    TextView noNeighbors;
     final String[] icons={"radio","voice","plan","report","net"};
     TextView action,settings;
     LinearLayout dock,top,nav;
@@ -48,7 +51,7 @@ final class FieldUi {
         a.last=a.txt("",13,RED,true);a.last.setMaxLines(2);a.last.setPadding(dp(14),0,dp(14),0);a.root.addView(a.last);
         dock=a.row();dock.setBackgroundColor(CARD);dock.setPadding(dp(13),dp(7),dp(13),dp(9));a.root.addView(dock);
         nav=a.row();nav.setBackgroundColor(CARD);nav.setPadding(dp(4),dp(3),dp(4),dp(5));
-        for(int i:new int[]{1,2,0,4,3}){
+        for(int i:TAB_ORDER){
             int k=i;TextView v=a.button(a.tabs[i],()->{
                 if(k==2&&a.page==2)points.toMap();
                 else {if(k==1)accountOpen=false;a.show(k);}
@@ -59,6 +62,7 @@ final class FieldUi {
         a.root.addView(nav);
     }
     void prepare(int page){
+        neighborTable=null;noNeighbors=null;
         gauge=null;action=null;activated=-1;dock.removeAllViews();dock.setVisibility(View.GONE);
         a.scroll.setPadding(dp(13),dp(10),dp(13),dp(14));a.scroll.setBackgroundColor(BG);
         for(int i=0;i<5;i++){
@@ -69,7 +73,7 @@ final class FieldUi {
         }
     }
     void menu(){
-        String[] list={"Compte Rainbow et MFA","Nom du parcours","Paramètres réseau","Importer un plan","Autorisations Android","Signaler un incident"};
+        String[] list={"Compte Rainbow et MFA","Nom du parcours","Paramètres réseau","Importer un plan","Autorisations Android","Signaler un incident","Écran d’accueil · "+a.tabs[a.homePage()]};
         new AlertDialog.Builder(a).setTitle("QualiSignal   ·   "+BuildConfig.VERSION_NAME)
           .setItems(list,(dlg,id)->{
             switch(id){
@@ -79,9 +83,71 @@ final class FieldUi {
                 case 3: a.pick();break;
                 case 4: a.permissions(true);break;
                 case 5: a.incident();break;
+                case 6: chooseHome();break;
             }
         }).setNegativeButton("Fermer",null).show();
     }
+    void chooseHome(){
+        String[] labels=new String[TAB_ORDER.length];
+        int home=a.homePage(),selected=0;
+        for(int i=0;i<TAB_ORDER.length;i++){
+            labels[i]=a.tabs[TAB_ORDER[i]];
+            if(TAB_ORDER[i]==home)selected=i;
+        }
+        new AlertDialog.Builder(a).setTitle("Écran d’accueil")
+            .setSingleChoiceItems(labels,selected,(dialog,index)->{
+                a.prefs.edit().putInt("homePage",TAB_ORDER[index]).apply();
+                dialog.dismiss();
+            }).setNegativeButton("Annuler",null).show();
+    }
+
+    void neighborCard(){
+        a.card("Cellules voisines");
+        noNeighbors=a.txt("Aucune voisine publiée",13,DIM,false);
+        a.add(noNeighbors,8);
+        neighborTable=a.col();
+        a.add(neighborTable,10);
+        LinearLayout header=neighborRow(true);
+        String[] labels={"PCI","EARFCN","RSRP\ndBm","RSRQ\ndB"};
+        for(int i=0;i<labels.length;i++)((TextView)header.getChildAt(i)).setText(labels[i]);
+    }
+
+    LinearLayout neighborRow(boolean header){
+        LinearLayout row=a.row();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0,dp(7),0,dp(7));
+        if(header)row.setBackground(a.bg(SOFT,8));
+        else if(neighborTable.getChildCount()%2==0)row.setBackgroundColor(BG);
+        for(int i=0;i<4;i++){
+            TextView value=a.txt("",header?12:14,header?MINT:FG,header||i==0);
+            value.setGravity(Gravity.CENTER);
+            value.setFontFeatureSettings("tnum");
+            row.addView(value,new LinearLayout.LayoutParams(0,-2,i==0?0.7f:i==1?1.3f:1f));
+        }
+        neighborTable.addView(row);
+        return row;
+    }
+
+    void refreshNeighbors(){
+        var cells=a.radio.cells;
+        noNeighbors.setVisibility(cells.isEmpty()?View.VISIBLE:View.GONE);
+        neighborTable.setVisibility(cells.isEmpty()?View.GONE:View.VISIBLE);
+        int required=1+cells.size();
+        int extra=neighborTable.getChildCount()-required;
+        if(extra>0)neighborTable.removeViews(required,extra);
+        for(int i=0;i<cells.size();i++){
+            SitePoint.Reading cell=cells.get(i);
+            LinearLayout row=(LinearLayout)neighborTable.getChildAt(i+1);
+            if(row==null)row=neighborRow(false);
+            String[] values={cell.pci,cell.freq,cell.p,cell.q};
+            for(int j=0;j<values.length;j++){
+                TextView view=(TextView)row.getChildAt(j);
+                String value=a.val(values[j]);
+                if(!value.contentEquals(view.getText()))view.setText(value);
+            }
+        }
+    }
+
     void rename(){
         if(a.survey.running()){a.toast("Terminer le parcours avant de le renommer");return;}
         EditText t=a.input("Site et zone",a.name(),false);

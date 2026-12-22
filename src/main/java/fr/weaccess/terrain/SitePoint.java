@@ -52,7 +52,7 @@ final class SitePoint {
     final EchoMetrics metrics=new EchoMetrics();
     String source="";
     String last="",state="Appel en cours",ale="";
-    boolean finished,scored,connected,interrupted;
+    boolean manual,finished,scored,connected,interrupted;
     long talkMs,closed,activeAt;
     Reading spot;
     SitePoint(int no,float x,float y,String id,String stamp,long started){
@@ -195,8 +195,8 @@ final class SitePoint {
                 Cell best=a.main();
                 String key=a.number+";"+a.key+";";
                 String src=best==null?"absent":a.serving.isEmpty()?"au toucher":"pendant appel";
-                p.write(key+String.join(";",a.when,a.xy(),a.state,""+a.talkMs,a.route(),a.desc(),""+count(a.down),a.mont(),""+count(a.up),
-                    clips(a.down),clips(a.up),a.ale,src,best==null?";;;;;;;;;;":best.csv(),a.chain(),""+a.nearby.size(),a.minimum(),a.source,a.metrics.csv())+"\n");
+                p.write(key+String.join(";",a.when,a.xy(),a.state,a.manual?"":""+a.talkMs,a.route(),a.desc(),a.manual?"":""+count(a.down),a.mont(),a.manual?"":""+count(a.up),
+                    clips(a.down),clips(a.up),a.ale,src,best==null?";;;;;;;;;;":best.csv(),a.chain(),""+a.nearby.size(),a.minimum(),a.source,a.manual?";;;;;;;":a.metrics.csv())+"\n");
                 if(a.serving.isEmpty()&&best!=null)writeCell(c,key,"au toucher",best);
                 for(Cell x:a.serving.values())writeCell(c,key,x==best?"principale":"servante",x);
                 for(Cell x:a.neighbors())writeCell(c,key,"voisine",x);

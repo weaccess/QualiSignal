@@ -1,0 +1,10 @@
+<resources>
+    <string name="attach_gps">Joindre le GPS extérieur</string>
+    <string name="save_login">Mémoriser sur cet appareil · stockage chiffré</string>
+    <string name="consent_echo">J’autorise le test audio sur ce serveur.</string>
+    <string name="send_mos">Retour automatique du MOS ↑ via Rainbow</string>
+    <string name="consent_pair">J’autorise ces essais et la capture audio locale sur ce terminal.</string>
+    <string name="via_pbx">Poste à réponse automatique</string>
+    <string name="pbx_production">PBX indisponible en Sandbox</string>
+    <string name="measurement_status">"%1$s    /    %2$s    /    %3$s"</string>
+</resources>

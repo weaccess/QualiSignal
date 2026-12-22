@@ -1,5 +1,8 @@
 package fr.weaccess.terrain;
 import android.app.*;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.widget.SwitchCompat;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -16,7 +19,7 @@ import java.util.*;
 import java.io.*;
 import java.util.zip.*;
 
-public class MainActivity extends Activity {
+public class MainActivity extends ComponentActivity {
     static final int BG=0xfff3f7f8,CARD=0xffffffff,DARK=0xffeef3f6,SOFT=0xffe1f3ee,FG=0xff142b3a,
         MINT=0xff006f64,DIM=0xff506676,ORANGE=0xff915208,RED=0xffb12e35,BLUE=0xff2456d9;
     FieldUi ui;
@@ -28,6 +31,11 @@ public class MainActivity extends Activity {
     final TextView[] nav=new TextView[5];
     int page;
     boolean visible,reporting,stopPending,loadingScores;
+    // Accessed on the main thread. A replacement Activity must also wait for deletion.
+    static boolean deletingReports;
+    private int historyRequest;
+    private Survey planSource;
+    private boolean allowPendingReturns;
     TextView planArm;
     int layer=Plot.ALE;
     void selectLayer(int which){
@@ -35,16 +43,20 @@ public class MainActivity extends Activity {
         if(plan!=null){plan.layer=which;plan.invalidate();}
     }
     void applyReceived(){
-        if(reporting||loadingScores)return;
+        if(reporting||loadingScores||deletingReports)return;
         boolean changed=false;
         ScoreRelay.Job j;
         while((j=voice.relay.updates.poll())!=null){
             if(!survey.directory().equals(j.dir))continue;
+            boolean standalone=!survey.walk.calls.containsKey(j.key);
             if(survey.walk.enabled&&survey.walk.apply(j.key,j.notes))changed=true;
             for(SitePoint a:survey.sites)if(a.key.equals(j.key)){
+                standalone=false;
                 if(a.apply(j.notes,"Rainbow"))changed=true;
                 break;
             }
+            // A standalone paired test also has a published visqol.csv.
+            if(standalone)changed=true;
         }
         if(changed&&!survey.running()&&survey.file!=null)report(survey,false);
     }
@@ -54,11 +66,12 @@ public class MainActivity extends Activity {
     TextView toggle,mark,status,clock,last;
     ScrollView scroll;
     EditText label,number,duration;
-    Switch gps,via;
+    SwitchCompat gps,via;
     TextView sandboxTab,productionTab;
     SharedPreferences prefs;
     LocationManager lm;Location fix;
     File exporting;
+    Set<String> exportMaps;
     String lastError="";
     boolean wantCall;
     final LocationListener locations=new LocationListener(){
@@ -69,12 +82,24 @@ public class MainActivity extends Activity {
     };
     public void onCreate(Bundle b){
         super.onCreate(b);
+        getOnBackPressedDispatcher().addCallback(this,new OnBackPressedCallback(true){
+            @Override public void handleOnBackPressed(){
+                if(handleBack())return;
+                setEnabled(false);
+                try{getOnBackPressedDispatcher().onBackPressed();}
+                finally{setEnabled(true);}
+            }
+        });
         prefs=getSharedPreferences("terrain",MODE_PRIVATE);
         survey=new Survey(this);radio=new Radio(this);voice=new Voice(this::event);bench=new Bench(this);walking=new WalkUi(this);
         lm=getSystemService(LocationManager.class);
         root=col();root.setBackgroundColor(CARD);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
-        ui=new FieldUi(this);ui.mount();setContentView(root);show(1);
+        ui=new FieldUi(this);ui.mount();setContentView(root);show(homePage());
+    }
+    int homePage(){
+        int home=prefs.getInt("homePage",1);
+        return home>=0&&home<tabs.length?home:1;
     }
     int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -116,13 +141,13 @@ public class MainActivity extends Activity {
     String str(EditText e){return e.getText().toString().trim();}
     String name(){return prefs.getString("label","Parcours LTE");}
     boolean fine(){return checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==PackageManager.PERMISSION_GRANTED;}
-    boolean microphone(){return checkSelfPermission("android.permission.RECORD_AUDIO")==0;}
+    boolean microphone(){return checkSelfPermission("android.permission.RECORD_AUDIO")==PackageManager.PERMISSION_GRANTED;}
     void permissions(boolean audio){
         ArrayList<String> ask=new ArrayList<>();
         if(!fine()){ask.add("android.permission.ACCESS_COARSE_LOCATION");ask.add("android.permission.ACCESS_FINE_LOCATION");}
-        if(checkSelfPermission("android.permission.READ_PHONE_STATE")!=0)ask.add("android.permission.READ_PHONE_STATE");
+        if(checkSelfPermission("android.permission.READ_PHONE_STATE")!=PackageManager.PERMISSION_GRANTED)ask.add("android.permission.READ_PHONE_STATE");
         if(audio&&!microphone())ask.add("android.permission.RECORD_AUDIO");
-        if(audio&&Build.VERSION.SDK_INT>=31&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=0)ask.add("android.permission.BLUETOOTH_CONNECT");
+        if(audio&&Build.VERSION.SDK_INT>=31&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=PackageManager.PERMISSION_GRANTED)ask.add("android.permission.BLUETOOTH_CONNECT");
         if(ask.isEmpty()){startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));return;}
         requestPermissions(ask.toArray(new String[0]),7);
     }
@@ -131,7 +156,7 @@ public class MainActivity extends Activity {
             if(!fine())toast("Pour la radio, autoriser la position précise dans les paramètres.");
             boolean resumeCall=wantCall;wantCall=false;
             if(resumeCall){
-                if(microphone()&&checkSelfPermission("android.permission.READ_PHONE_STATE")==0)login();
+                if(microphone()&&checkSelfPermission("android.permission.READ_PHONE_STATE")==PackageManager.PERMISSION_GRANTED)login();
                 else toast("Autoriser Micro et Téléphone dans les réglages de l’application.");
             }
             refresh();
@@ -150,6 +175,7 @@ public class MainActivity extends Activity {
         stationTarget=target="";pbx=false;show(1);
     }
     void show(int n){
+        historyRequest++;
         saveFields();label=number=duration=null;gps=null;page=n;body.removeAllViews();fields.clear();plan=chart=null;
         ui.prepare(page);
         switch(n){
@@ -161,11 +187,11 @@ public class MainActivity extends Activity {
             chart=new Plot(this,false);chart.data=survey;box.addView(chart,new LinearLayout.LayoutParams(-1,dp(122)));
             field("age",12,DIM);metric("EARFCN","earfcn","TAC","tac","ECI","eci");
             if(!fine())add(button("Autoriser les mesures LTE",()->permissions(false),MINT),10);
+            ui.neighborCard();
             card("Parcours");label=input("Site et zone",survey.running()?survey.name:name(),false);label.setEnabled(!survey.running());add(label,9);
-            gps=new Switch(this);gps.setText("Joindre le GPS extérieur");gps.setTextColor(FG);gps.setTextSize(14);gps.setChecked(prefs.getBoolean("gps",false));gps.setOnCheckedChangeListener((w,b)->{prefs.edit().putBoolean("gps",b).apply();gpsUpdate();});add(gps,12);field("gps",12,DIM);
+            gps=new SwitchCompat(this);gps.setText(R.string.attach_gps);gps.setTextColor(FG);gps.setTextSize(14);gps.setChecked(prefs.getBoolean("gps",false));gps.setOnCheckedChangeListener((w,b)->{prefs.edit().putBoolean("gps",b).apply();gpsUpdate();});add(gps,12);field("gps",12,DIM);
             metric("Transitions","changes","RSRP ≥ −105","cover");
             text("Le graphique couvre environ 60 s. Une transition de cellule reste à confirmer dans les traces eNodeB.");
-            card("Cellules voisines");field("near",13,FG);text("PCI / EARFCN / RSRP · selon le modem");
             pair("Autorisations",()->permissions(false),"Localisation",()->startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));break;
         case 1:
             ui.home();
@@ -201,8 +227,8 @@ public class MainActivity extends Activity {
             pair("Autotest",this::selfCheck,"Historique",this::scores);
             field("diagnostic",13,DIM);
             card("Passerelle PBX  /  Production");
-            via=new Switch(this);via.setTextColor(FG);via.setTextSize(15);via.setChecked(pbx);via.setEnabled(!sandbox);
-            via.setText(sandbox?"PBX indisponible en Sandbox":"Poste à réponse automatique");add(via,10);
+            via=new SwitchCompat(this);via.setTextColor(FG);via.setTextSize(15);via.setChecked(pbx);via.setEnabled(!sandbox);
+            via.setText(sandbox?R.string.pbx_production:R.string.via_pbx);add(via,10);
             number=input("Poste interne de test",target,false);number.setEnabled(pbx);add(number,9);
             via.setOnCheckedChangeListener((b,x)->{number.setText("");number.setEnabled(x);});
             text("Poste d’écho ou serveur vocal configuré sur le PBX. Limite de 10 à 60 s, sonnerie comprise.");
@@ -236,8 +262,11 @@ public class MainActivity extends Activity {
                 add(button("Importer le ZIP de la station",this::importStation,SOFT),8);
                 text("Secours si un retour Rainbow manque. Importer le ZIP après arrêt, avant de changer de parcours.");
             }
+            card("Rapports enregistrés");
             add(button("Exporter ZIP · audio des appels appairés",()->choose("zip"),MINT),12);
             pair("Exporter CSV",()->choose("csv"),"Exporter PDF",()->choose("pdf"));text("Les sessions restent sur ce téléphone. Arrêter la mesure pour créer le PDF et exporter le CSV complet.");
+            TextView remove=button("Supprimer tous les rapports",this::confirmDeleteReports,DARK);
+            remove.setTextColor(RED);add(remove,12);
             card("Journal • 80 dernières entrées");field("events",13,FG);
             card("À propos");text("QualiSignal • V"+BuildConfig.VERSION_NAME+" • Mesures en premier plan. Pas d’accès aux statistiques du client Rainbow officiel. Les colonnes vides indiquent une donnée indisponible.");break;
         }
@@ -250,7 +279,7 @@ public class MainActivity extends Activity {
         String net=r.route.isEmpty()?"…":r.route;
         String t=run?"●  Mesure":s.file==null?"Prêt":"Terminée";
         if(v.trial.armed)t=v.trial.echo?"● Écho":v.trial.station?"● Station":"● Terrain";
-        status.setText(t+"    /    "+net+"    /    "+(v.inCall?v.state:r.status));
+        status.setText(getString(R.string.measurement_status,t,net,v.inCall?v.state:r.status));
         status.setTextColor(v.incoming?ORANGE:run?MINT:DIM);
         String ctl=run?"Arrêter":"Démarrer";
         if(!ctl.contentEquals(toggle.getText())){toggle.setText(ctl);toggle.setBackground(bg(run?RED:MINT,12));}
@@ -268,7 +297,8 @@ public class MainActivity extends Activity {
             set("rsrp",val(r.rsrp));set("rsrq",val(r.rsrq));set("snr",val(r.snr));
             int p=r.rsrp.isEmpty()||r.age()>5000?0:Integer.parseInt(r.rsrp);fields.get("rsrp").setTextColor(p==0?DIM:p>=-95?MINT:p>=-105?ORANGE:RED);
             set("rssi",val(r.rssi));set("cqi",val(r.cqi));set("ta",val(r.ta));
-            set("earfcn",val(r.freq));set("tac",val(r.tac));set("eci",val(r.ci));set("near",r.neighbors.isEmpty()?"Aucune voisine publiée":r.neighbors);
+            set("earfcn",val(r.freq));set("tac",val(r.tac));set("eci",val(r.ci));
+            ui.refreshNeighbors();
             set("age",r.age()<0?"Activer la localisation et la position précise":"Âge du relevé  "+Voice.num(r.age()/1000d,1)+" s"+(r.age()>5000?"   •   Ancien":""));
             set("cover",s.coverage());chart.invalidate();
             set("gps",fix==null?(gps.isChecked()?(run?"Recherche GPS…":"GPS au démarrage"):"Position non enregistrée"):Voice.num(fix.getLatitude(),5)+"    "+Voice.num(fix.getLongitude(),5)+"   ± "+Math.round(fix.getAccuracy())+" m");
@@ -286,7 +316,7 @@ public class MainActivity extends Activity {
             return;
         }else{
             set("planStats",loadingScores?"Lecture du ZIP…":s.mapSummary());
-            set("res",s.name.isEmpty()?"Aucune session":s.name);set("incidents",""+s.markers);
+            set("res",deletingReports?"Suppression en cours…":s.name.isEmpty()?"Aucune session":s.name);set("incidents",""+s.markers);
             set("summary","RSRP ≥ −105 dBm    "+s.coverage()+"     /     MOS ALE    "+val(Voice.num(s.lastScore,2))+(reporting?"\nGénération du PDF…":""));
             set("events",s.logs.isEmpty()?"Aucun événement":String.join("\n\n",s.logs));
         }
@@ -294,6 +324,7 @@ public class MainActivity extends Activity {
     void event(String msg){survey.event(msg);if(!survey.running())toast(msg);}
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     void startStop(){
+        if(deletionInProgress())return;
         saveFields();
         if(loadingScores||stopPending){toast("Finalisation en cours");return;}
         if(survey.running()){
@@ -331,12 +362,30 @@ public class MainActivity extends Activity {
         report(s);
     }
     void report(Survey s){report(s,true);}
-    void report(Survey s,boolean navigate){
+    void report(Survey s,boolean navigate){report(s,navigate,Collections.emptyList());}
+    private void report(Survey s,boolean navigate,List<Runnable> imported){
         reporting=true;Bitmap snapshot=image;
-        new Thread(()->{
-            try{s.pdf(snapshot);if(s.error.startsWith("Échec du PDF"))s.error="";}catch(Exception|OutOfMemoryError e){android.util.Log.e("Terrain","Rapport PDF",e);File dest=new File(s.root,s.base+".pdf");new File(s.root,s.base+".pdf.part").delete();s.error=dest.exists()?"Échec du PDF · ancien rapport conservé":"Échec du PDF · vérifier le CSV";}
-            handler.post(()->{reporting=false;if(!isDestroyed()){applyReceived();refresh();}});
-        },"rapport").start();
+        ReportStore.execute(()->{
+            String failure;
+            try{s.pdf(snapshot);failure="";}
+            catch(Exception|OutOfMemoryError e){
+                android.util.Log.e("Terrain","Rapport PDF",e);
+                failure=new File(s.root,s.base+".pdf").exists()?"Échec du PDF · ancien rapport conservé":"Échec du PDF · vérifier le CSV";
+            }
+            String error=failure;
+            handler.post(()->{
+                reporting=false;
+                if(isDestroyed())return;
+                if(!error.isEmpty()){
+                    for(Runnable undo:imported)undo.run();
+                    s.error=error;
+                }else{
+                    if(s.error.startsWith("Échec du PDF"))s.error="";
+                    if(!imported.isEmpty())toast(imported.size()==1?"1 essai complété":"Essais complétés · "+imported.size());
+                }
+                applyReceived();refresh();
+            });
+        });
         if(navigate)show(3);
     }
     void incident(){
@@ -352,7 +401,8 @@ public class MainActivity extends Activity {
         if(lm==null)return;
         try{lm.removeUpdates(locations);fix=null;
             if(survey.running()&&fine()&&prefs.getBoolean("gps",false))lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000,0,locations);
-        }catch(Exception e){toast("GPS indisponible");}
+        }catch(SecurityException e){fix=null;toast("Autoriser la position précise pour joindre le GPS");}
+        catch(IllegalArgumentException e){fix=null;toast("GPS indisponible");}
     }
     void forget(){
         Environment profile=voice.environment();
@@ -364,7 +414,7 @@ public class MainActivity extends Activity {
           }).show();
     }
     void login(){
-        if(!microphone()||checkSelfPermission("android.permission.READ_PHONE_STATE")!=0||(Build.VERSION.SDK_INT>=31&&!prefs.getBoolean("askedBluetooth",false)&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=0)){
+        if(!microphone()||checkSelfPermission("android.permission.READ_PHONE_STATE")!=PackageManager.PERMISSION_GRANTED||(Build.VERSION.SDK_INT>=31&&!prefs.getBoolean("askedBluetooth",false)&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=PackageManager.PERMISSION_GRANTED)){
             prefs.edit().putBoolean("askedBluetooth",true).apply();
             wantCall=true;permissions(true);return;
         }
@@ -376,7 +426,7 @@ public class MainActivity extends Activity {
         EditText id=input("Application ID",profile.defaultId,false),secret=input("Application Secret","",true),user=input("Adresse e-mail","",false),pass=input("Mot de passe","",true);
         LoginStore vault=new LoginStore(this,profile);
         CheckBox remember=new CheckBox(this);
-        remember.setTextColor(FG);remember.setText("Mémoriser sur cet appareil · stockage chiffré");remember.setChecked(true);
+        remember.setTextColor(FG);remember.setText(R.string.save_login);remember.setChecked(true);
         try{
             String[] stored=vault.read();
             if(stored!=null){
@@ -451,9 +501,9 @@ public class MainActivity extends Activity {
             if(!voice.place(key)){a.end(Voice.now(),false);a.state="Échec du lancement";survey.settle(voice,radio,false);}
             else survey.sample(radio,voice,fix);
         }else if(!voice.trial.armed){
-            survey.point(x,y,radio);
+            SitePoint point=survey.point(x,y,radio);
             if(survey.sites.isEmpty())selectLayer(Plot.RSRP);
-            if(bench.auto())bench.start(survey.points.size(),Trial.id(),survey.points.get(survey.points.size()-1),false);
+            if(bench.auto())bench.start(point.number,point.key,point.pin,false);
         }
         else{toast("Arrêter la série dans Mesure avant de tester sur le plan");return;}
         plan.invalidate();refresh();
@@ -476,6 +526,7 @@ public class MainActivity extends Activity {
         }).show();
     }
     void importStation(){
+        if(deletionInProgress())return;
         if(survey.running()||reporting||loadingScores||voice.inCall||voice.attempt){toast("Arrêter le parcours et attendre le PDF");return;}
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE),14);
     }
@@ -498,7 +549,7 @@ public class MainActivity extends Activity {
         EditText gap=option(l,"Repos entre appels · 5 à 300 s","5",true);
         l.addView(txt("Compte de test uniquement. Une phrase synthétique remplace le micro. Analyse du retour en mémoire, sans fichier audio. Le MOS réseau reste distinct de ViSQOL aller-retour.",14,FG,false));
         CheckBox consent=new CheckBox(this);consent.setTextColor(FG);
-        consent.setText("J’autorise le test audio sur ce serveur.");l.addView(consent);
+        consent.setText(R.string.consent_echo);l.addView(consent);
         ScrollView sv=new ScrollView(this);sv.addView(l);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Écho · "+voice.environment().label)
             .setView(sv).setNegativeButton("Annuler",null).setPositiveButton(planMode?"Armer":"Lancer",null).create();
@@ -533,9 +584,9 @@ public class MainActivity extends Activity {
         TextView info=txt("Comptes dédiés uniquement. Le test remplace le micro par une voix synthétique et conserve le son reçu après détection du signal. Export ZIP manuel. Arrêt après 2 h ou à la sortie de l’écran actif.",13,DIM,false);
         info.setPadding(0,dp(12),0,0);l.addView(info);
         CheckBox send=new CheckBox(this);send.setChecked(true);send.setTextColor(MINT);
-        send.setText("Retour automatique du MOS ↑ via Rainbow");l.addView(send);
+        send.setText(R.string.send_mos);l.addView(send);
         l.addView(txt("Les deux comptes échangent des messages privés visibles dans Rainbow avec l’identifiant du test, les notes et la confirmation. Aucun son ni plan envoyé. Activer sur les deux appareils V2.4 ou ultérieure.",13,DIM,false));
-        CheckBox consent=new CheckBox(this);consent.setTextColor(FG);consent.setText("J’autorise ces essais et la capture audio locale sur ce terminal.");l.addView(consent);
+        CheckBox consent=new CheckBox(this);consent.setTextColor(FG);consent.setText(R.string.consent_pair);l.addView(consent);
         ScrollView sv=new ScrollView(this);sv.addView(l);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle((onPlan?"Appels sur plan":fixed?"Station":walking.mode?"Appels marche":"Terrain")+" · "+voice.environment().label)
             .setView(sv).setNegativeButton("Annuler",null).setPositiveButton((fixed||onPlan)?"Armer":"Lancer",null).create();
@@ -575,14 +626,44 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle("Test PBX"+" · "+voice.environment().label).setMessage("Appeler "+target+" pendant "+limit+" s maximum, sonnerie comprise ?\n\nAccès par défaut · "+radio.route+". Garder l’application ouverte.").setPositiveButton("Appeler",(d,w)->voice.dial(true,target,limit)).setNegativeButton("Annuler",null).show();
     }
+    private boolean canChangePlan(boolean abandon){
+        if(deletionInProgress())return false;
+        if((!abandon&&voice.relay.waiting()>0)||!voice.relay.updates.isEmpty()){
+            toast("Attendre les retours MOS avant de changer de plan");return false;
+        }
+        if(reporting||loadingScores||stopPending){toast("Finalisation en cours");return false;}
+        if(bench.run!=null){toast("Terminer le test réseau");return false;}
+        if(voice.trial.armed||voice.trial.engaged||voice.inCall||voice.attempt){toast("Désarmer avant de changer de plan");return false;}
+        if(survey.running()&&(survey.walk.enabled||!survey.points.isEmpty())){
+            toast("Terminer le parcours avant de changer de plan");return false;
+        }
+        return true;
+    }
     void pick(){
-        if(survey.walk.enabled&&(survey.running()||voice.relay.waiting()>0)){toast("Terminer la marche et attendre les retours MOS");return;}
-        if(bench.run!=null){toast("Terminer le test réseau");return;}
-        if(voice.trial.armed||voice.inCall||voice.attempt||loadingScores){toast("Désarmer avant de changer de plan");return;}
-        if(survey.running()&&!survey.points.isEmpty()){toast("Terminer le parcours avant de changer de plan");return;}
-        if(reporting){toast("Rapport en cours");return;}
+        if(!survey.running()&&voice.relay.waiting()>0){
+            if(!canChangePlan(true))return;
+            Survey source=survey;
+            new AlertDialog.Builder(this).setTitle("Retours MOS en attente")
+                .setMessage("Charger un nouveau plan abandonnera les retours MOS encore en attente. Annuler la sélection de l’image conserve les échanges en cours.")
+                .setNegativeButton("Attendre",null)
+                .setPositiveButton("Changer de plan",(d,w)->openPlan(source,true)).show();
+        }else openPlan(survey,false);
+    }
+    private void openPlan(Survey source,boolean abandon){
+        if(source!=survey||!canChangePlan(abandon))return;
+        planSource=source;allowPendingReturns=abandon;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(i,11);
+    }
+    void installPlan(Survey source,Bitmap bitmap,boolean abandon){
+        if(isDestroyed()||source!=survey||!canChangePlan(abandon)){bitmap.recycle();return;}
+        image=bitmap;
+        if(!survey.running()){
+            survey=new Survey(this);voice.relay.clear();voice.automatic=false;
+            voice.walk=null;voice.root=null;
+        }
+        ui.points.check();
+        show(page);
     }
     void selfCheck(){
         if(voice.inCall||voice.attempt||voice.trial.armed||LocalScore.jobs.get()!=0){
@@ -591,18 +672,92 @@ public class MainActivity extends Activity {
         LocalScore.check(this);refresh();
     }
     void scores(){
-        File[] dirs=survey.root.listFiles(f->f.isDirectory()&&f.getName().startsWith("Terrain_")&&LocalScore.files(f).length>0);
-        if(dirs==null||dirs.length==0){toast(LocalScore.jobs.get()>0?"Calcul en cours":"Aucune note locale enregistrée");return;}
-        Arrays.sort(dirs,(a,b)->b.getName().compareTo(a.getName()));
-        String[] sessions=new String[dirs.length];for(int i=0;i<dirs.length;i++)sessions[i]=dirs[i].getName();
-        new AlertDialog.Builder(this).setTitle("ViSQOL · sessions").setItems(sessions,(dlg,w)->{
+        if(deletionInProgress())return;
+        File directory=survey.root;
+        readHistory(()->LocalScore.sessions(directory),dirs->{
+            if(dirs.length==0){toast(LocalScore.jobs.get()>0?"Calcul en cours":"Aucune note locale enregistrée");return;}
+            String[] sessions=new String[dirs.length];for(int i=0;i<dirs.length;i++)sessions[i]=dirs[i].getName();
+            new AlertDialog.Builder(this).setTitle("ViSQOL · sessions").setItems(sessions,(dlg,w)->
+                readHistory(()->LocalScore.history(dirs[w]),text->
+                    new AlertDialog.Builder(this).setTitle("MOS-LQO · résultats par sens")
+                        .setMessage(text).setPositiveButton("Fermer",null).show())).show();
+        });
+    }
+    private <T> void readHistory(java.util.concurrent.Callable<T> read,java.util.function.Consumer<T> display){
+        int request=++historyRequest;
+        ReportStore.execute(()->{
             try{
-                new AlertDialog.Builder(this).setTitle("MOS-LQO · résultats par sens")
-                    .setMessage(LocalScore.history(dirs[w])).setPositiveButton("Fermer",null).show();
-            }catch(Exception e){toast("Résultats illisibles");}
-        }).show();
+                T result=read.call();
+                handler.post(()->{if(currentHistory(request))display.accept(result);});
+            }catch(Exception e){handler.post(()->{if(currentHistory(request))toast("Résultats illisibles");});}
+        });
+    }
+    private boolean currentHistory(int request){
+        return request==historyRequest&&visible&&!isFinishing()&&!isDestroyed()&&!deletingReports;
+    }
+    boolean deletionInProgress(){
+        if(!deletingReports)return false;
+        toast("Suppression des rapports en cours");return true;
+    }
+    boolean canDeleteReports(){
+        if(deletionInProgress())return false;
+        if(Survey.recording()||stopPending||bench.run!=null||voice.inCall||voice.attempt||voice.trial.engaged||voice.trial.armed){
+            toast("Terminer la mesure et les appels avant de supprimer les rapports");return false;
+        }
+        if(voice.relay.waiting()>0){
+            toast("Attendre les retours MOS avant de supprimer les rapports");return false;
+        }
+        if(reporting||loadingScores||exporting!=null||ReportStore.busy()||
+            TestAudio.current!=null||TestAudio.writes.get()!=0||LocalScore.jobs.get()!=0){
+            toast("Attendre la fin du calcul, de l’écriture ou du transfert");return false;
+        }
+        return true;
+    }
+    void confirmDeleteReports(){
+        if(!canDeleteReports())return;
+        AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Supprimer tous les rapports ?")
+            .setMessage("Toutes les sessions de ce téléphone seront définitivement supprimées, y compris les PDF, les mesures CSV, les notes ViSQOL et les enregistrements audio associés.\n\nLes fichiers déjà exportés, les réglages et les accès Rainbow seront conservés.")
+            .setNegativeButton("Annuler",null)
+            .setPositiveButton("Tout supprimer",(d,w)->deleteReports()).show();
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
+    }
+    private void deleteReports(){
+        // A call or a late score may have arrived while the confirmation was open.
+        if(!canDeleteReports())return;
+        deletingReports=true;
+        historyRequest++;
+        File directory=survey.root;
+        voice.relay.clear();voice.automatic=false;
+        refresh();
+        ReportStore.execute(()->{
+            ReportStore.Result result=ReportStore.deleteAll(directory);
+            handler.post(()->afterDeletion(result));
+        });
+    }
+    private void afterDeletion(ReportStore.Result result){
+        deletingReports=false;
+        boolean changed=result==ReportStore.Result.DELETED||result==ReportStore.Result.INCOMPLETE;
+        if(changed){LocalScore.status=LocalScore.IDLE;LocalScore.detail=TestAudio.last="";}
+        if(isDestroyed())return;
+        if(changed){
+            survey=new Survey(this);ui.points.check();lastEcho=lastError="";
+            voice.walk=null;voice.root=null;
+            if(!voice.inCall&&!voice.attempt)voice.reset();
+            voice.trial.total=voice.trial.dialed=0;voice.trial.key="";
+            show(page);keep();
+        }else refresh();
+        switch(result){
+            case DELETED -> toast("Tous les rapports locaux ont été supprimés");
+            case EMPTY -> toast("Aucun rapport à supprimer");
+            case UNAVAILABLE -> toast("Stockage inaccessible · suppression impossible");
+            case INCOMPLETE -> new AlertDialog.Builder(this).setTitle("Suppression incomplète")
+                .setMessage("Certains fichiers sont encore sur ce téléphone. Réessayez de supprimer les rapports.")
+                .setPositiveButton("Fermer",null).show();
+        }
     }
     void choose(String ext){
+        if(deletionInProgress())return;
+        if(exporting!=null){toast("Export en cours");return;}
         if(loadingScores){toast("Import en cours");return;}
         if(ext.equals("zip")&&LocalScore.jobs.get()>0){toast("Calcul ViSQOL en cours · attendre le résultat");return;}
         if(survey.running()){toast("Arrêter la mesure avant l’export");return;}
@@ -613,67 +768,121 @@ public class MainActivity extends Activity {
         Arrays.sort(list,(x,y)->y.getName().compareTo(x.getName()));
         String[] names=new String[list.length];for(int i=0;i<list.length;i++)names[i]=list[i].getName();
         new AlertDialog.Builder(this).setTitle("Sessions · plus récente en haut").setItems(names,(d,w)->{
-            exporting=bundle?new File(survey.root,names[w].replace(".csv",".zip")):list[w];Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(bundle?"application/zip":ext.equals("pdf")?"application/pdf":"text/csv").putExtra(Intent.EXTRA_TITLE,exporting.getName()).addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i,12);
+            File target=bundle?new File(survey.root,names[w].replace(".csv",".zip")):list[w];
+            if(ext.equals("csv")){createExport(target,null);return;}
+            File pdf=bundle?new File(survey.root,names[w].replace(".csv",".pdf")):target;
+            try{
+                List<String> maps=RasterPdf.maps(pdf);
+                if(maps.isEmpty()){createExport(target,null);return;}
+                boolean[] checked=new boolean[maps.size()];
+                String[] labels=new String[maps.size()];
+                for(int j=0;j<maps.size();j++){
+                    ReportMap layer=ReportMap.valueOf(maps.get(j));
+                    labels[j]=layer.title;
+                    checked[j]=layer.defaultSelection||maps.size()==1;
+                }
+                new AlertDialog.Builder(this).setTitle("Cartes à inclure dans le PDF")
+                    .setMultiChoiceItems(labels,checked,(dialog,index,on)->checked[index]=on)
+                    .setNegativeButton("Annuler",null)
+                    .setPositiveButton("Continuer",(dialog,button)->{
+                        Set<String> selected=new HashSet<>();
+                        for(int j=0;j<checked.length;j++)if(checked[j])selected.add(maps.get(j));
+                        createExport(target,selected);
+                    }).show();
+            }catch(IOException|IllegalArgumentException e){toast("Impossible de lire la liste des cartes");}
         }).show();
     }
+    void createExport(File target,Set<String> maps){
+        exporting=target;
+        exportMaps=maps;
+        String name=target.getName();
+        String mime=name.endsWith(".zip")?"application/zip":name.endsWith(".pdf")?"application/pdf":"text/csv";
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime)
+            .putExtra(Intent.EXTRA_TITLE,name).addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent,12);
+    }
     public void onActivityResult(int req,int result,Intent i){
-        super.onActivityResult(req,result,i);if(result!=RESULT_OK||i==null||i.getData()==null)return;
+        super.onActivityResult(req,result,i);
+        if(result!=RESULT_OK||i==null||i.getData()==null||deletingReports){
+            if(req==12){exporting=null;exportMaps=null;}
+            if(req==11){planSource=null;allowPendingReturns=false;}
+            return;
+        }
         Uri uri=i.getData();
         if(req==14){
             Survey original=survey;
             if(original.running()||loadingScores||reporting)return;
             Set<String> ids=new HashSet<>(original.walk.calls.keySet());for(SitePoint a:original.sites)ids.add(a.key);
             loadingScores=true;
-            new Thread(()->{
+            ReportStore.execute(()->{
                 try{
                     Map<String,double[]> data=SitePoint.station(getContentResolver().openInputStream(uri),ids);
                     handler.post(()->{
                         loadingScores=false;
                         if(isDestroyed()||original!=survey)return;
                         if(data.isEmpty()){toast("Aucun MOS montant correspondant dans ce ZIP");return;}
-                        for(SitePoint a:original.sites)if(data.containsKey(a.key))a.apply(data.get(a.key),"ZIP");
-                        for(var item:data.entrySet())original.walk.apply(item.getKey(),item.getValue());
-                        toast(data.size()+" essais complétés · mise à jour du rapport");
-                        report(original);
+                        List<Runnable> changes=original.applyStation(data);
+                        if(changes.isEmpty()){toast("Aucune note supplémentaire à importer");return;}
+                        report(original,true,changes);
                     });
                 }catch(Exception e){handler.post(()->{loadingScores=false;toast("Impossible de lire le ZIP de la station");});}
-            },"station").start();
+            });
         }else if(req==11){
+            Survey source=planSource;
+            boolean abandon=allowPendingReturns;
+            planSource=null;allowPendingReturns=false;
+            if(source!=survey||!canChangePlan(abandon))return;
             new Thread(()->{
                 try{
                     Bitmap bitmap=ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,src)->{
                         int w=info.getSize().getWidth(),h=info.getSize().getHeight();
                         decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                         decoder.setTargetSampleSize(Math.max(1,(Math.max(w,h)+2047)/2048));});
-                    handler.post(()->{if(!survey.running()||survey.points.isEmpty()){image=bitmap;if(!survey.running()){if(survey.walk.enabled)survey=new Survey(this);else{survey.points.clear();survey.sites.clear();}voice.relay.clear();}if(page==2)show(2);}});
+                    handler.post(()->installPlan(source,bitmap,abandon));
                 }catch(Exception|OutOfMemoryError x){handler.post(()->toast("Image illisible"));}
             }).start();
         }else if(req==12&&exporting!=null){
             File src=exporting;
-            new Thread(()->{
+            Set<String> selected=exportMaps;
+            exportMaps=null;
+            ReportStore.execute(()->{
+                boolean success;
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                    if(src.getName().endsWith(".zip"))bundle(src,out);else transfer(src,out);
-                }catch(Exception e){handler.post(()->toast("Échec de l’export"));return;}
-                handler.post(()->toast("Fichier exporté"));
-            }).start();
+                    if(src.getName().endsWith(".zip"))bundle(src,out,selected);
+                    else if(src.getName().endsWith(".pdf"))RasterPdf.export(src,out,selected);
+                    else transfer(src,out);
+                    success=true;
+                }catch(Exception e){success=false;}
+                String message=success?"Fichier exporté":"Échec de l’export";
+                handler.post(()->{exporting=null;if(!isDestroyed())toast(message);});
+            });
         }
     }
     static void transfer(File src,OutputStream out)throws IOException{
         try(InputStream in=new FileInputStream(src)){byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}
     }
     static void bundle(File src,OutputStream out)throws IOException{
+        bundle(src,out,null);
+    }
+    static void bundle(File src,OutputStream out,Set<String> maps)throws IOException{
         String base=src.getName().replace(".zip","");
         try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(out))){
             for(String suffix:new String[]{".csv",".pdf"}){
                 File f=new File(src.getParentFile(),base+suffix);
-                if(f.isFile()){zip.putNextEntry(new ZipEntry(f.getName()));transfer(f,zip);zip.closeEntry();}
+                if(!f.isFile())continue;
+                zip.putNextEntry(new ZipEntry(f.getName()));
+                if(suffix.equals(".pdf"))RasterPdf.export(f,zip,maps);
+                else transfer(f,zip);
+                zip.closeEntry();
             }
-            LocalScore.export(new File(src.getParentFile(),base),zip);
+            File session=new File(src.getParentFile(),base);
+            File published=RasterPdf.tables(session);
             List<String> tables=new ArrayList<>(Arrays.asList("points.csv","cellules.csv","reseau.csv","ping.csv"));
+            if(published.equals(session))LocalScore.export(session,zip);
+            else tables.add(0,"visqol.csv");
             tables.addAll(Arrays.asList(Walk.TABLES));
             for(String file:tables){
-                File table=new File(new File(src.getParentFile(),base),file);
+                File table=new File(published,file);
                 if(table.isFile()){zip.putNextEntry(new ZipEntry(file));transfer(table,zip);zip.closeEntry();}
             }
             File[] clips=new File(src.getParentFile(),base).listFiles((d,n)->n.matches("[a-f0-9]{12}_(mont|desc)[.]wav"));
@@ -697,7 +906,12 @@ public class MainActivity extends Activity {
             if(!visible&&!survey.running()&&!voice.inCall&&!voice.attempt)return;
             radio.read();voice.foreground=visible;voice.measuring=survey.running();voice.tick();survey.sample(radio,voice,fix);bench.tick();
             applyReceived();logEcho();
-            if(stopPending&&survey.pending==null&&!voice.trial.engaged&&LocalScore.jobs.get()==0)stopSurvey();
+            // A failed CSV write closes the writer before sample() can settle the last point.
+            if(!survey.running()&&bench.run!=null)bench.stop();
+            if(stopPending&&!voice.trial.engaged&&LocalScore.jobs.get()==0){
+                if(!survey.running())survey.settle(voice,radio,true);
+                if(survey.pending==null)stopSurvey();
+            }
             if(!survey.error.equals(lastError)){lastError=survey.error;if(!lastError.isEmpty())toast(lastError);}
             if(visible){refresh();keep();}
             handler.postDelayed(this,500);
@@ -706,11 +920,13 @@ public class MainActivity extends Activity {
     public void onResume(){super.onResume();if(survey.walk.enabled&&survey.running())survey.walk.cutoff=Voice.now();visible=true;voice.foreground=true;handler.removeCallbacks(tick);if(page==0)show(0);handler.post(tick);}
     public void onPause(){if(survey.walk.enabled&&survey.running()){survey.walk.gap();survey.walk.cutoff=Long.MAX_VALUE;}bench.stop();saveFields();visible=false;if(survey.pending!=null&&voice.trial.engaged)survey.pending.interrupted=true;voice.unattended();super.onPause();}
     public void onStop(){if(survey.running())survey.event("Application en arrière-plan · mesures susceptibles d’être limitées");super.onStop();}
-    public void onBackPressed(){
-        if(page==2&&!walking.mode&&ui.points.back())return;
-        if(page!=1)show(1);
+    private boolean handleBack(){
+        if(page==2&&!walking.mode&&ui.points.back())return true;
+        int home=homePage();
+        if(page!=home)show(home);
         else if(survey.running()||voice.inCall||voice.attempt)toast("Terminer la mesure et l’appel avant de quitter");
-        else super.onBackPressed();
+        else return false;
+        return true;
     }
-    public void onDestroy(){bench.stop();bench.pool.shutdownNow();handler.removeCallbacks(tick);voice.end();voice.relay.clear();if(lm!=null)lm.removeUpdates(locations);survey.finish();super.onDestroy();}
+    public void onDestroy(){bench.stop();bench.pool.shutdownNow();handler.removeCallbacks(tick);voice.destroy();if(lm!=null)lm.removeUpdates(locations);survey.finish();super.onDestroy();}
 }

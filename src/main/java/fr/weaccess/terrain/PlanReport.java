@@ -1,7 +1,8 @@
 package fr.weaccess.terrain;
 
 import android.graphics.*;
-import java.util.List;
+import java.util.*;
+import fr.weaccess.terrain.BenchLog.Run;
 import java.io.IOException;
 import static fr.weaccess.terrain.Survey.*;
 
@@ -10,108 +11,276 @@ final class PlanReport {
     static final int PALE=0xffedf4f6,SEA=0xff006857,FAINT=0xffd5e1e6;
     static final Paint dark=paint(INK,11,true),normal=paint(INK,10,false),small=paint(GRAY,10,false),
         sub=paint(GRAY,9,false),tag=paint(SEA,10,true),heading=paint(INK,19,true);
-    static int groups(Survey s){return (s.sites.size()+7)/8;}
-    static int[] layers(Survey s){
-        boolean echo=false,paired=false;
-        for(SitePoint p:s.sites)if(p.metrics.echo)echo=true;else paired=true;
-        return !echo?new int[]{0,1,2}:paired?new int[]{4,5,0,1,2}:new int[]{4,5};
-    }
-    static int maps(Survey s){return layers(s).length*groups(s);}
-    static final String[] TITLES={"MOS descendant   /   Station vers mobile","MOS montant   /   Mobile vers station","MOS minimum   /   Les deux sens","","MOS réseau estimé   /   Rainbow","ViSQOL aller-retour   /   Écho ALE"};
-    static int pages(Survey s){return maps(s)+(s.sites.size()+3)/4;}
     static String show(String v){return val(v,"");}
-    static void frame(Canvas c,Survey s,String title,int i,int total){
+    static void frame(Canvas c,Survey s,String title){
         c.drawColor(PAPER);
         c.drawRect(0,0,595,6,paint(SEA,1,false));
-        c.drawText("WEACCESS    /    TERRAIN     •     LTE    +    VOIX",36,40,tag);
-        c.drawText(s.when,429,40,small);
+        c.drawText("QUALISIGNAL     /     WEACCESS",36,40,tag);
+        c.drawText(s.when,559-small.measureText(s.when),40,small);
         c.drawText(title,36,75,heading);
         c.drawText(clip(dark,s.name,522),36,96,dark);
         c.drawLine(36,786,559,786,paint(FAINT,1,false));
-        c.drawText("Weaccess Terrain "+BuildConfig.VERSION_NAME+"     /     "+(s.name.contains("SIMULATION")?"Données simulées":"Recette sur plan"),36,809,small);
-        c.drawText(i+" / "+total,517,809,small);
+        c.drawText("QualiSignal "+BuildConfig.VERSION_NAME+"     /     "+(s.name.contains("SIMULATION")?"Données simulées":"Rapport de mesures"),36,809,small);
     }
     static void center(Canvas c,String s,float x,float y,Paint p){c.drawText(s,x-p.measureText(s)/2,y,p);}
-    static void badge(Canvas c,SitePoint a,float x,float y,int layer){
-        c.drawCircle(x,y,10,paint(Plot.quality(Plot.score(a.pin,layer)),1,false));
-        center(c,""+a.number,x,y+3.4f,paint(INK,a.number>=100?8:10,true));
+    static final class Card {
+        final SitePoint site;
+        final SitePoint.Cell cell;
+        final boolean manual;
+        Run run;
+        Card(SitePoint site,boolean manual){
+            this.site=site;
+            this.manual=manual;
+            cell=site==null?null:site.main();
+        }
     }
-    static void map(Canvas c,Survey s,Bitmap img,int off,int layer){
-        c.drawText(s.mapSummary(),36,119,tag);
-        c.drawRect(36,132,559,403,paint(PALE,1,false));
-        if(img!=null)Plot.map(c,img,new RectF(40,136,555,399),s.points,1,layer);
-        else c.drawText("Image indisponible",45,160,small);
-        String[] legend={"MOS ≥ 4,00","3,50 à 3,99","MOS < 3,50","Non noté"};
-        double[] scores={4.1,3.8,3.2,Double.NaN};
-        for(int i=0;i<4;i++){
-            int x=43+i*134;c.drawCircle(x,423,5,paint(Plot.quality(scores[i]),1,false));c.drawText(legend[i],x+10,427,normal);
-        }
-        int[] cols={54,102,151,200,248,303,361,415,469,531};
-        String[] headers={"Point","MOS ↓","MOS ↑","Min","PCI","EARFCN","RSRP","RSRQ","RSSNR","Vois."};
-        String[] units={"","mobile","station","↓ / ↑","","","dBm","dB","dB","LTE"};
-        if(layer>=Plot.ALE){
-            headers[1]="ALE";headers[2]="A/R";headers[3]="RTT";
-            units[1]="estimé";units[2]="ViSQOL";units[3]="ms";
-        }
-        c.drawRect(36,441,559,473,paint(INK,1,false));
-        for(int k=0;k<cols.length;k++){
-            center(c,headers[k],cols[k],455,paint(PAPER,10,true));
-            center(c,units[k],cols[k],467,paint(0xffc7dadf,9,false));
-        }
-        for(int j=0;j<8&&off+j<s.sites.size();j++){
-            SitePoint a=s.sites.get(off+j);int y=488+j*27;
-            SitePoint.Cell m=a.main();
-            if(j%2==0)c.drawRect(36,y-14,559,y+13,paint(PALE,1,false));
-            badge(c,a,cols[0],y,layer);
-            String[] vals={"",a.desc(),a.mont(),a.minimum(),m==null?"":m.first.pci,m==null?"":m.first.freq,
-                    m==null?"":m.p(),m==null?"":m.q(),m==null?"":m.s(),a.nearby.isEmpty()?"":""+a.nearby.size()};
-            if(layer>=Plot.ALE){vals[1]=a.ale;vals[2]=a.metrics.round;vals[3]=a.metrics.rtt;}
-            for(int k=1;k<cols.length;k++)center(c,show(vals[k]),cols[k],y+3.5f,k==1+(layer>=Plot.ALE?layer-Plot.ALE:layer)?dark:normal);
-        }
-        String[] notes={
-            "MOS-LQO ViSQOL médian des phrases exploitables. Les couleurs sont des repères indicatifs.",
-            "La cellule principale est celle qui compte le plus de relevés distincts. Niveaux médians par cellule.",
-            "La carte minimum retient le plus faible des deux MOS. Elle exige deux sens mesurés.",
-            "Les points gris incluent les appels sans note et les éventuels repères radio manuels."};
-        if(layer>=Plot.ALE){
-            notes[0]="ALE est une estimation réseau cumulée. A/R compare la phrase envoyée et le retour audio validé.";
-            notes[2]="Un aller-retour ne sépare pas les deux sens. Aucun score n’est déduit des catégories du SDK.";
-        }
-        for(int i=0;i<notes.length;i++)c.drawText(notes[i],36,712+i*16,small);
-    }
-    static void detail(Canvas c,Survey s,int off){
-        for(int j=0;j<4&&off+j<s.sites.size();j++){
-            int y=114+j*154;
-            SitePoint a=s.sites.get(off+j);SitePoint.Cell m=a.main();
-            c.drawRoundRect(new RectF(36,y,559,y+144),7,7,paint(PALE,1,false));
-            badge(c,a,54,y+17,a.metrics.echo?Plot.ALE:Plot.MIN);
-            c.drawText("P"+a.number+"   ·   "+a.state+"   ·   "+a.when,72,y+21,dark);
-            c.drawText("Essai "+a.key,434,y+21,sub);
-            String notes="MOS ↓  "+show(a.desc())+"  ("+SitePoint.count(a.down)+"/3)     MOS ↑  "+show(a.mont())+"  ("+SitePoint.count(a.up)+"/3)     Min  "+show(a.minimum())+"    ALE  "+show(a.ale);
-            if(a.metrics.echo)notes=a.metrics.notes();
-            c.drawText(clip(tag,notes,373),48,y+42,tag);
-            c.drawText(clip(normal,Voice.num(a.talkMs/1000.,1)+" s   ·   "+show(a.route()),123),427,y+42,normal);
-            String line=m==null?"Aucune cellule LTE récente":(a.serving.isEmpty()?"Au toucher":"Servante principale")+"    "+m.first.label()+"    ·    ECI "+show(m.first.eci)+"    ·    "+show(m.first.band)+"    ·    "+m.count+" relevé(s)";
-            c.drawText(clip(dark,line,493),48,y+62,dark);
-            if(m!=null)c.drawText(clip(normal,m.levels()+"   ·   RSRP min "+val(m.min()," dBm"),493),48,y+79,normal);
-            c.drawText(clip(normal,"PCI successifs   "+show(a.chain())+"    ·    Position  "+Voice.num(100*a.pin[0],1)+" %  /  "+Voice.num(100*a.pin[1],1)+" %",492),48,y+96,normal);
-            List<SitePoint.Cell> neighbors=a.neighbors();
-            if(a.metrics.echo)c.drawText(clip(small,a.metrics.network()+"   ·   Voisines ci-dessous",493),48,y+114,small);
-            else c.drawText(neighbors.isEmpty()?"Aucune voisine LTE récente publiée":"Voisines LTE    ·    PCI / EARFCN    ·    RSRP médian",48,y+114,small);
-            for(int k=0;k<Math.min(3,neighbors.size());k++){
-                SitePoint.Cell n=neighbors.get(k);
-                c.drawText(clip(normal,n.first.label()+"   "+val(n.p()," dBm"),155),48+163*k,y+131,normal);
+
+    private final Survey survey;
+    private final Bitmap plan;
+    final List<Card> cards=new ArrayList<>();
+    final Map<Integer,Card> points=new TreeMap<>();
+    final Map<ReportMap,int[]> maps=new LinkedHashMap<>();
+    private static final int PER_PAGE=4;
+    private static final int TABLE_ROWS=50;
+    private final boolean mobilityMap;
+
+    PlanReport(Survey survey,Bitmap plan){
+        this.survey=survey;
+        this.plan=plan;
+        mobilityMap=survey.walk.enabled&&plan!=null&&!survey.walk.marks.isEmpty();
+        for(SitePoint site:survey.fixedPoints())points.put(site.number,new Card(site,site.manual));
+        cards.addAll(points.values());
+        for(Run run:survey.net.runs){
+            Card card=points.get(run.point);
+            if(card!=null&&card.run==null&&card.site.key.equals(run.id)){
+                card.run=run;
+            }else{
+                Card standalone=new Card(null,false);
+                standalone.run=run;
+                cards.add(standalone);
             }
         }
-        c.drawText("Les trois voisines les plus fortes sont affichées. Toutes les cellules figurent dans cellules.csv.",36,742,small);
-        c.drawText("Un changement de PCI ne suffit pas à confirmer un handover. Vérifier les traces réseau.",36,759,small);
+        if(plan==null||survey.points.isEmpty())return;
+        int count=survey.points.size();
+        SitePoint.Cell[] cells=new SitePoint.Cell[count];
+        for(int i=0;i<count;i++){
+            Card card=points.get(i+1);
+            if(card!=null)cells[i]=card.cell;
+            else if(i<survey.walk.marks.size()){
+                SitePoint.Reading reading=survey.walk.marks.get(i).cell;
+                if(reading!=null){
+                    cells[i]=new SitePoint.Cell(reading);
+                    cells[i].add(reading);
+                }
+            }
+        }
+        for(ReportMap layer:ReportMap.values()){
+            if(layer==ReportMap.MOBILITY)continue;
+            if(layer==ReportMap.ROUTE&&(!maps.isEmpty()||mobilityMap))continue;
+            int[] colors=new int[count];
+            boolean available=layer==ReportMap.ROUTE;
+            for(int i=0;i<count;i++){
+                float value=layer.value(survey.points.get(i),cells[i]);
+                if(Float.isFinite(value))available=true;
+                colors[i]=layer.color(value);
+            }
+            if(available)maps.put(layer,colors);
+        }
     }
-    static void write(RasterPdf doc,Survey survey,Bitmap plan,int total)throws IOException{
-        int maps=maps(survey),n=groups(survey);
-        for(int i=0;i<pages(survey);i++){
+    List<String> mapNames(){
+        List<String> result=new ArrayList<>();
+        for(ReportMap layer:maps.keySet())result.add(layer.name());
+        if(mobilityMap)result.add(ReportMap.MOBILITY.name());
+        return result;
+    }
+    private int comparisonPages(){
+        return points.size()<=10?0:(points.size()+TABLE_ROWS-1)/TABLE_ROWS;
+    }
+    int pages(){
+        // WalkReport.pages accounts for the mobility overview.
+        return maps.size()+comparisonPages()+(cards.size()+PER_PAGE-1)/PER_PAGE;
+    }
+
+    void map(Canvas c,ReportMap layer){
+        int count=survey.points.size();
+        boolean compare=count<=10&&!points.isEmpty();
+        int bottom=compare?418:690;
+        String route=count==1?"1 repère    /    P1":count+" repères    /    Départ P1    /    Arrivée P"+count;
+        c.drawText(route,36,119,tag);
+        c.drawRect(36,131,559,bottom,paint(PALE,1,false));
+        Plot.map(c,plan,new RectF(40,135,555,bottom-4),survey.points,count>30?.76f:1,Plot.RSRP,maps.get(layer));
+        layer.legend(c,bottom+20);
+        c.drawText("Les flèches suivent l’ordre des mesures. Le trajet entre deux points est indicatif.",36,bottom+39,small);
+        if(compare){
+            c.drawText("Comparatif des points",36,482,paint(INK,14,true));
+            comparison(c,0,492,22);
+        }
+        c.drawText("Seuils indicatifs. Les niveaux LTE sont les médianes de la cellule principale ou les valeurs au toucher.",36,771,sub);
+    }
+
+    void comparison(Canvas c,int offset,int top,int spacing){
+        int[] columns={56,101,151,204,258,309,361,413,469,529};
+        String[] labels={"Point","PCI","RSRP","RSRQ","RSSNR","MOS ↓","MOS ↑","ALE","TCP ↓","TCP ↑"};
+        c.drawRect(36,top,559,top+22,paint(INK,1,false));
+        for(int j=0;j<labels.length;j++)center(c,labels[j],columns[j],top+14,paint(PAPER,9,true));
+        int limit=Math.min(points.size()-offset,TABLE_ROWS);
+        for(int i=0;i<limit;i++){
+            Card card=cards.get(offset+i);
+            SitePoint a=card.site;
+            SitePoint.Cell m=card.cell;
+            Run r=card.run;
+            int rowTop=top+22+spacing*i;
+            int y=rowTop+spacing/2+3;
+            if(i%2==0)c.drawRect(36,rowTop,559,rowTop+spacing,paint(PALE,1,false));
+            String[] values={"P"+a.number,m==null?"":m.first.pci,m==null?"":m.p(),m==null?"":m.q(),
+                m==null?"":m.s(),a.desc(),a.mont(),a.ale,r==null?"":r.mb(0),r==null?"":r.mb(1)};
+            for(int j=0;j<values.length;j++)center(c,show(values[j]),columns[j],y,j==0?tag:normal);
+        }
+        c.drawText("RSRP en dBm   ·   RSRQ et RSSNR en dB   ·   Débits TCP reçus en Mbit/s   ·   ALE = MOS réseau estimé",36,752,sub);
+    }
+
+    static void row(Canvas c,int x,int y,int[] ends,Paint style,String... values){
+        for(int i=0;i<values.length;i++){
+            int left=i==0?0:ends[i-1]+3;
+            String value=clip(style,show(values[i]),ends[i]-left);
+            float start=i==0?x:x+ends[i]-style.measureText(value);
+            c.drawText(value,start,y,style);
+        }
+    }
+    static void header(Canvas c,Card card,int y){
+        SitePoint a=card.site;
+        Paint white=paint(PAPER,10,true);
+        c.drawRect(36,y,559,y+25,paint(INK,1,false));
+        if(a==null){
+            c.drawText(clip(white,card.run.name()+"    /    "+card.run.when+"    ·    "+card.run.state,490),45,y+16,white);
+            return;
+        }
+        c.drawText("P"+a.number,45,y+17,paint(PAPER,12,true));
+        String duration=a.connected?"   /   "+Voice.num(a.talkMs/1000.,1)+" s":"";
+        c.drawText(clip(white,a.when+duration,102),83,y+16,white);
+        if(card.manual){
+            c.drawText("Repère radio",199,y+16,white);
+            return;
+        }
+        String[] labels={"MOS desc.","MOS mont.","ALE"};
+        String[] scores={a.desc(),a.mont(),a.ale};
+        if(a.metrics.echo){
+            labels=new String[]{"ViSQOL A/R","RTT (ms)","ALE"};
+            scores=new String[]{a.metrics.round,a.metrics.rtt,a.ale};
+        }
+        for(int k=0;k<3;k++){
+            int x=198+119*k;
+            c.drawText(labels[k],x,y+16,paint(0xffc7dadf,9,false));
+            c.drawText(clip(white,show(scores[k]),48),x+62,y+17,paint(MINT,11,true));
+        }
+    }
+
+    static void radio(Canvas c,Card card,int y){
+        SitePoint a=card.site;
+        SitePoint.Cell m=card.cell;
+        c.drawText("CELLULES LTE",45,y+40,tag);
+        c.drawText(m==null?"":a.serving.isEmpty()?"Au toucher":"Niveaux médians",195,y+40,sub);
+        int[] cols={51,83,135,182,231};
+        c.drawRect(42,y+46,280,y+62,paint(PALE,1,false));
+        row(c,45,y+57,cols,sub,"Rôle","PCI","EARFCN","RSRP","RSRQ");
+        if(m!=null){
+            c.drawRect(42,y+62,280,y+78,paint(0xffddf4ee,1,false));
+            row(c,45,y+73,cols,tag,"Service",m.first.pci,m.first.freq,m.p(),m.q());
+            String info=show(m.first.band)+"   ·   ECI "+show(m.first.eci)+"   ·   RSSNR "+val(m.s()," dB");
+            c.drawText(clip(sub,info,234),45,y+137,sub);
+        }else c.drawText("Cellule de service indisponible",45,y+73,sub);
+        List<SitePoint.Cell> neighbors=a.neighbors();
+        if(neighbors.isEmpty())c.drawText("Aucune voisine publiée",45,y+93,sub);
+        for(int i=0;i<Math.min(3,neighbors.size());i++){
+            SitePoint.Cell n=neighbors.get(i);
+            row(c,45,y+89+16*i,cols,normal,"Voisine",n.first.pci,n.first.freq,n.p(),n.q());
+        }
+    }
+    static void network(Canvas c,Run r,int y){
+        c.drawText("RÉSEAU",299,y+40,tag);
+        c.drawText(clip(sub,r.route+"    /    "+r.state,165),383,y+40,sub);
+        int[] cols={43,87,136,188,250};
+        c.drawRect(296,y+46,553,y+62,paint(PALE,1,false));
+        row(c,299,y+57,cols,sub,"Sens","TCP","UDP","Gigue","Pertes");
+        for(int i=0;i<2;i++)row(c,299,y+73+i*15,cols,normal,i==0?"Desc.":"Mont.",
+            r.mb(i),r.mb(i+2),r.j(i+2),r.results[i+2]==null?"—":val(BenchLog.f(r.results[i+2].loss)," %"));
+        c.drawLine(299,y+94,549,y+94,paint(FAINT,1,false));
+        for(int i=0;i<r.echoes.length;i++){
+            BenchLog.Echo e=r.echoes[i];
+            int baseline=y+105+i*12;
+            c.drawText(clip(sub,"Ping  "+e.target,116),299,baseline,sub);
+            String stats=e.sent==0?(e.failed>0?"Indisponible":"Sans réponse"):
+                val(BenchLog.f(e.mean())," ms")+"    ·    "+BenchLog.num(e.loss())+" %    ·    "+e.good.size()+"/"+e.sent;
+            c.drawText(stats,549-sub.measureText(stats),baseline,sub);
+        }
+        String errors=r.errors();
+        String config=r.config.tcp||r.config.udp?r.config.host+" / "+r.config.port:"Ping seul";
+        if(r.config.udp)config+="    ·    UDP "+r.config.rate+" kbit/s";
+        Paint style=errors.isEmpty()?sub:paint(0xffa03928,9,true);
+        c.drawText(clip(style,errors.isEmpty()?config:errors,250),299,y+141,style);
+    }
+    static void detail(Canvas c,Card card,int y){
+        c.drawRoundRect(36,y,559,y+156,5,5,paint(FAINT,1,false));
+        c.drawRoundRect(36.8f,y+1,558.2f,y+155,5,5,paint(PAPER,1,false));
+        header(c,card,y);
+        c.drawLine(288,y+32,288,y+141,paint(FAINT,1,false));
+        SitePoint a=card.site;
+        Run r=card.run;
+        if(a!=null){
+            radio(c,card,y);
+            String status=a.state+"   ·   "+a.key;
+            if(!a.chain().isEmpty())status+="   ·   PCI "+a.chain();
+            c.drawText(clip(sub,status,235),45,y+150,sub);
+        }else{
+            c.drawText("DÉPART DU TEST",45,y+40,tag);
+            String[] cell=r.cell.split(";",-1);
+            c.drawText("PCI "+show(cell[0])+"    /    EARFCN "+show(cell[1]),45,y+63,dark);
+            c.drawText("RSRP "+val(cell[2]," dBm")+"    ·    RSRQ "+val(cell[3]," dB"),45,y+82,normal);
+            c.drawText("RSSNR "+val(cell[4]," dB"),45,y+100,normal);
+            c.drawText("Essai "+r.id,45,y+133,sub);
+        }
+        if(r!=null){
+            network(c,r,y);
+            if(a!=null&&a.metrics.echo){
+                String voice="Voix    ·    Gigue "+val(a.metrics.jitter," ms")+"    ·    Pertes "+val(a.metrics.loss," %")+"    ·    Coupures "+show(a.metrics.cuts);
+                c.drawText(clip(sub,voice,250),299,y+152,sub);
+            }
+        }
+        else if(a.metrics.echo){
+            c.drawText("ÉCHO RAINBOW",299,y+40,tag);
+            c.drawText("Gigue "+val(a.metrics.jitter," ms")+"    ·    Pertes "+val(a.metrics.loss," %"),299,y+64,normal);
+            c.drawText("Coupures "+show(a.metrics.cuts)+"    ·    Cumul "+val(a.metrics.gap," ms"),299,y+83,normal);
+            c.drawText(clip(sub,a.metrics.reason,249),299,y+106,sub);
+        }else{
+            c.drawText("RÉSEAU",299,y+40,tag);
+            c.drawText("Aucun essai réseau associé",299,y+63,small);
+            if(!card.manual){
+                c.drawText("MOS minimum   "+show(a.minimum()),299,y+89,dark);
+                c.drawText("Phrases valides   ↓ "+SitePoint.count(a.down)+"/3    ↑ "+SitePoint.count(a.up)+"/3",299,y+107,normal);
+            }
+        }
+    }
+    void write(RasterPdf doc)throws IOException{
+        for(ReportMap layer:maps.keySet()){
             Canvas c=doc.page();
-            frame(c,survey,i<maps?TITLES[layers(survey)[i/n]]:"Détail des points de mesure",i+1,total);
-            if(i<maps)map(c,survey,plan,8*(i%n),layers(survey)[i/n]);else detail(c,survey,4*(i-maps));
+            frame(c,survey,layer.title);
+            map(c,layer);
+            doc.finishPage();
+        }
+        if(survey.walk.enabled)WalkReport.overview(doc,survey,plan);
+        for(int page=0;page<comparisonPages();page++){
+            Canvas c=doc.page();
+            frame(c,survey,"Comparatif des points");
+            int offset=page*TABLE_ROWS;
+            int rows=Math.min(TABLE_ROWS,points.size()-offset);
+            comparison(c,offset,112,Math.min(22,600/rows));
+            doc.finishPage();
+        }
+        for(int start=0;start<cards.size();start+=PER_PAGE){
+            Canvas c=doc.page();
+            frame(c,survey,"Mesures par point");
+            for(int i=0;i<PER_PAGE&&start+i<cards.size();i++)detail(c,cards.get(start+i),108+i*164);
+            c.drawText("RSRP en dBm   ·   RSRQ en dB   ·   TCP et UDP reçus en Mbit/s   ·   Gigue UDP en ms   ·   Pertes UDP en %",36,770,sub);
             doc.finishPage();
         }
     }
