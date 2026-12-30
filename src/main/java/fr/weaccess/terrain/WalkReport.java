@@ -21,7 +21,10 @@ final class WalkReport {
         c.drawText(s,x,y-(t.ascent()+t.descent())/2,t);
     }
     static RectF map(Canvas c,Bitmap img,RectF bounds,float scale,Walk w){
-        RectF r=Plot.map(c,img,bounds,Collections.emptyList(),scale,Plot.RSRP);
+        return map(c,img,bounds,scale,w,false);
+    }
+    private static RectF map(Canvas c,Bitmap img,RectF bounds,float scale,Walk w,boolean report){
+        RectF r=Plot.background(c,img,bounds);
         Paint path=paint(INK,1,false);path.setStrokeCap(Paint.Cap.ROUND);
         Path line=new Path();long last=0;
         for(Mark m:w.marks){
@@ -32,6 +35,13 @@ final class WalkReport {
         path.setStyle(Paint.Style.STROKE);path.setStrokeWidth(5*scale);path.setColor(PAPER);c.drawPath(line,path);
         path.setStrokeWidth(2.4f*scale);path.setColor(SEA);c.drawPath(line,path);
         int n=0;
+        if(report){
+            ReportPins pins=new ReportPins(bounds,r);
+            for(Mark m:w.marks)pins.add(m.pin,Integer.toString(++n),MINT,false);
+            for(Change h:w.changes)if(h.position!=null)pins.add(h.position,"T"+h.no,color(h),true);
+            pins.draw(c);
+            return r;
+        }
         for(Mark m:w.marks)marker(c,r.left+m.pin[0]*r.width(),r.top+m.pin[1]*r.height(),scale,""+(++n),MINT,false);
         for(Change h:w.changes)if(h.position!=null){
             float x=r.left+h.position[0]*r.width(),y=r.top+h.position[1]*r.height();
@@ -75,7 +85,7 @@ final class WalkReport {
             c.drawText(titles[i],x+10,134,small);c.drawText(""+metrics[i],x+10,158,paint(SEA,18,true));
         }
         c.drawRect(36,181,559,488,paint(PALE,1,false));
-        if(img!=null&&!w.marks.isEmpty())map(c,img,new RectF(50,197,545,472),1,w);
+        if(img!=null&&!w.marks.isEmpty())map(c,img,new RectF(50,197,545,472),1,w,true);
         else c.drawText("Parcours sans repères sur plan",54,220,dark);
         int[] colors={MINT,BLUE,AMBER,RED};
         String[] labels={"Repère","Transition","Retour ≤ 10 s","Coupure proche"};

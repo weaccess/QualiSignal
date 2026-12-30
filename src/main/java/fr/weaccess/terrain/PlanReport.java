@@ -3,6 +3,7 @@ package fr.weaccess.terrain;
 import android.graphics.*;
 import java.util.*;
 import fr.weaccess.terrain.BenchLog.Run;
+import java.io.File;
 import java.io.IOException;
 import static fr.weaccess.terrain.Survey.*;
 
@@ -13,14 +14,18 @@ final class PlanReport {
         sub=paint(GRAY,9,false),tag=paint(SEA,10,true),heading=paint(INK,19,true);
     static String show(String v){return val(v,"");}
     static void frame(Canvas c,Survey s,String title){
+        frame(c,s,title,RasterPdf.Page.PORTRAIT);
+    }
+    static void frame(Canvas c,Survey s,String title,RasterPdf.Page format){
+        int right=format.width-36,footer=format.height-33;
         c.drawColor(PAPER);
-        c.drawRect(0,0,595,6,paint(SEA,1,false));
+        c.drawRect(0,0,format.width,6,paint(SEA,1,false));
         c.drawText("QUALISIGNAL     /     WEACCESS",36,40,tag);
-        c.drawText(s.when,559-small.measureText(s.when),40,small);
+        c.drawText(s.when,right-small.measureText(s.when),40,small);
         c.drawText(title,36,75,heading);
-        c.drawText(clip(dark,s.name,522),36,96,dark);
-        c.drawLine(36,786,559,786,paint(FAINT,1,false));
-        c.drawText("QualiSignal "+BuildConfig.VERSION_NAME+"     /     "+(s.name.contains("SIMULATION")?"Données simulées":"Rapport de mesures"),36,809,small);
+        c.drawText(clip(dark,s.name,format==RasterPdf.Page.LANDSCAPE?445:522),36,96,dark);
+        c.drawLine(36,footer-23,right,footer-23,paint(FAINT,1,false));
+        c.drawText("QualiSignal "+BuildConfig.VERSION_NAME+"     /     "+(s.name.contains("SIMULATION")?"Données simulées":"Rapport de mesures"),36,footer,small);
     }
     static void center(Canvas c,String s,float x,float y,Paint p){c.drawText(s,x-p.measureText(s)/2,y,p);}
     static final class Card {
@@ -40,6 +45,7 @@ final class PlanReport {
     final List<Card> cards=new ArrayList<>();
     final Map<Integer,Card> points=new TreeMap<>();
     final Map<ReportMap,int[]> maps=new LinkedHashMap<>();
+    private final Map<ReportMap,float[]> readings=new EnumMap<>(ReportMap.class);
     private static final int PER_PAGE=4;
     private static final int TABLE_ROWS=50;
     private final boolean mobilityMap;
@@ -78,13 +84,18 @@ final class PlanReport {
             if(layer==ReportMap.MOBILITY)continue;
             if(layer==ReportMap.ROUTE&&(!maps.isEmpty()||mobilityMap))continue;
             int[] colors=new int[count];
+            float[] values=new float[count];
             boolean available=layer==ReportMap.ROUTE;
             for(int i=0;i<count;i++){
                 float value=layer.value(survey.points.get(i),cells[i]);
+                values[i]=value;
                 if(Float.isFinite(value))available=true;
-                colors[i]=layer.color(value);
+                colors[i]=layer.color(value,survey.levels);
             }
-            if(available)maps.put(layer,colors);
+            if(available){
+                maps.put(layer,colors);
+                if(layer.supportsHeat())readings.put(layer,values);
+            }
         }
     }
     List<String> mapNames(){
@@ -101,21 +112,30 @@ final class PlanReport {
         return maps.size()+comparisonPages()+(cards.size()+PER_PAGE-1)/PER_PAGE;
     }
 
-    void map(Canvas c,ReportMap layer){
+    void map(Canvas c,ReportMap layer,RasterPdf.Page format,Bitmap heat){
         int count=survey.points.size();
         boolean compare=count<=10&&!points.isEmpty();
-        int bottom=compare?418:690;
+        boolean wide=format==RasterPdf.Page.LANDSCAPE;
+        int bottom=wide?468:compare?418:690,top=wide?107:131,right=format.width-36;
         String route=count==1?"1 repère    /    P1":count+" repères    /    Départ P1    /    Arrivée P"+count;
-        c.drawText(route,36,119,tag);
-        c.drawRect(36,131,559,bottom,paint(PALE,1,false));
-        Plot.map(c,plan,new RectF(40,135,555,bottom-4),survey.points,count>30?.76f:1,Plot.RSRP,maps.get(layer));
-        layer.legend(c,bottom+20);
-        c.drawText("Les flèches suivent l’ordre des mesures. Le trajet entre deux points est indicatif.",36,bottom+39,small);
+        c.drawText(route,wide?right-tag.measureText(route):36,wide?96:119,tag);
+        c.drawRect(36,top,right,bottom,paint(PALE,1,false));
+        RectF bounds=new RectF(40,top+4,right-4,bottom-4);
+        RectF area=Plot.background(c,plan,bounds);
+        HeatMap.draw(c,area,heat);
+        Plot.route(c,area,survey.points,count>30?.76f:1);
+        ReportPins.draw(c,bounds,area,survey.points,maps.get(layer));
+        layer.legend(c,bottom+20,survey.levels,format.width-73);
+        c.drawText("Les flèches suivent l’ordre des mesures. Les traits fins relient les numéros décalés à leur position.",36,bottom+39,small);
         if(compare){
             c.drawText("Comparatif des points",36,482,paint(INK,14,true));
             comparison(c,0,492,22);
         }
-        c.drawText("Seuils indicatifs. Les niveaux LTE sont les médianes de la cellule principale ou les valeurs au toucher.",36,771,sub);
+        if(heat!=null){
+            String style="CARTE DE CHALEUR";
+            c.drawText(style,right-tag.measureText(style),74,tag);
+            c.drawText("Teinte estimée autour des mesures, sans tenir compte des murs. Les zones sans teinte ne sont pas évaluées.",36,format.height-71,sub);
+        }else c.drawText("Trajet indicatif. Les niveaux LTE sont les médianes de la cellule principale ou les valeurs au toucher.",36,format.height-71,sub);
     }
 
     void comparison(Canvas c,int offset,int top,int spacing){
@@ -260,12 +280,25 @@ final class PlanReport {
             }
         }
     }
-    void write(RasterPdf doc)throws IOException{
+    void write(RasterPdf doc,File tables)throws IOException{
         for(ReportMap layer:maps.keySet()){
-            Canvas c=doc.page();
-            frame(c,survey,layer.title);
-            map(c,layer);
+            // Landscape offers 762 × 353 pt instead of 515 × 551 pt above ten pins.
+            RasterPdf.Page format=survey.points.size()>10&&plan.getWidth()*353L>plan.getHeight()*515L
+                ?RasterPdf.Page.LANDSCAPE:RasterPdf.Page.PORTRAIT;
+            Canvas c=doc.page(format);
+            frame(c,survey,layer.title,format);
+            map(c,layer,format,null);
             doc.finishPage();
+            if(tables!=null&&readings.containsKey(layer)){
+                Bitmap heat=new HeatMap(plan,layer,survey.levels,survey.points,readings.get(layer)).render();
+                if(heat==null)continue;
+                try{
+                    Canvas alt=doc.page(format);
+                    frame(alt,survey,layer.title,format);
+                    map(alt,layer,format,heat);
+                    doc.saveHeatPage(tables,layer);
+                }finally{heat.recycle();}
+            }
         }
         if(survey.walk.enabled)WalkReport.overview(doc,survey,plan);
         for(int page=0;page<comparisonPages();page++){

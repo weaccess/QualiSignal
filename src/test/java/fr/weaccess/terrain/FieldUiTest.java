@@ -58,6 +58,94 @@ public class FieldUiTest {
         a.getOnBackPressedDispatcher().onBackPressed();
         assertEquals(0,a.page);
     }
+    @Test public void signalSettingsValidateAndPersist()throws Exception{
+        a.survey.begin("Seuils");
+        a.survey.recordPower(-103);a.survey.recordPower(-106);
+        assertEquals("50.0 %",a.survey.coverage());
+        a.ui.settings.performClick();
+        var menu=ShadowAlertDialog.getLatestAlertDialog();
+        Shadows.shadowOf(menu).clickOnItem(7);
+        var dialog=ShadowAlertDialog.getLatestAlertDialog();
+        ArrayList<EditText> inputs=new ArrayList<>();
+        View decor=dialog.getWindow().getDecorView();
+        TerrainTest.collectInputs(decor,inputs);
+        assertEquals(9,inputs.size());
+        int width=a.dp(340),height=a.dp(740);
+        decor.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.AT_MOST));
+        decor.layout(0,0,width,decor.getMeasuredHeight());
+        decor.getViewTreeObserver().dispatchOnPreDraw();
+        for(EditText input:inputs){
+            assertTrue(input.getWidth()>input.getCompoundPaddingLeft()+input.getCompoundPaddingRight());
+            float start=input.getLayout().getLineLeft(0)-input.getScrollX();
+            float end=input.getLayout().getLineRight(0)-input.getScrollX();
+            assertTrue("Champ hors cadre "+input.getContentDescription()+" "+start+".."+end,start>=-1&&end<=input.getWidth()+1);
+            assertEquals(1,input.getLineCount());
+        }
+        Bitmap preview=Bitmap.createBitmap(width,decor.getMeasuredHeight(),Bitmap.Config.ARGB_8888);
+        decor.draw(new Canvas(preview));
+        try(var stream=new FileOutputStream("build/ui-seuils.png")){
+            preview.compress(Bitmap.CompressFormat.PNG,100,stream);
+        }
+        preview.recycle();
+        assertEquals("-95",a.str(inputs.get(0)));
+        var save=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        inputs.get(1).setText("-107");
+        inputs.get(4).setText("-10");
+        save.performClick();
+        assertTrue(dialog.isShowing());assertNotNull(inputs.get(4).getError());
+        assertEquals(-105,new SignalLevels(a.prefs).rsrp.yellow);
+        inputs.get(4).setText("-13");
+        inputs.get(6).setText("");
+        save.performClick();
+        assertTrue(dialog.isShowing());assertNotNull(inputs.get(6).getError());
+        inputs.get(6).setText("10");
+        save.performClick();
+        assertFalse(dialog.isShowing());
+        assertEquals("100.0 %",a.survey.coverage());
+        assertEquals("RSRP ≥ -107 dBm",a.survey.coverageLabel());
+        a.survey.finish();
+        new SignalDialog(a).show();
+        dialog=ShadowAlertDialog.getLatestAlertDialog();
+        ArrayList<View> buttons=new ArrayList<>();
+        dialog.getWindow().getDecorView().findViewsWithText(buttons,"Rétablir",View.FIND_VIEWS_WITH_TEXT);
+        buttons.get(0).performClick();
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+        controller.recreate();a=controller.get();
+        assertEquals(-107,a.survey.levels.rsrp.yellow);
+        assertEquals(-13,a.levels.get(SignalLevels.Metric.RSRQ).yellow);
+        assertEquals(10,a.levels.get(SignalLevels.Metric.RSSNR).green);
+        a.survey.begin("Seuils mémorisés");
+        a.survey.recordPower(-106);
+        a.survey.finish();
+        new SignalDialog(a).show();
+        dialog=ShadowAlertDialog.getLatestAlertDialog();
+        buttons.clear();
+        dialog.getWindow().getDecorView().findViewsWithText(buttons,"Rétablir",View.FIND_VIEWS_WITH_TEXT);
+        buttons.get(0).performClick();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        assertEquals(-105,a.levels.rsrp.yellow);
+        assertEquals(-105,new Survey(a).levels.rsrp.yellow);
+        assertEquals(-107,a.survey.levels.rsrp.yellow);
+        assertEquals("100.0 %",a.survey.coverage());
+    }
+
+    @Test public void liveColorsAndMissingReadings(){
+        a.show(0);
+        a.radio.measured=Voice.now();a.radio.pci="205";
+        a.radio.rsrp="-95";a.radio.rsrq="-17";a.radio.snr="0";
+        a.radio.cells.add(new SitePoint.Reading("207","37900","","","","B38","-103","-19","",Voice.now()));
+        a.refresh();
+        assertEquals(SignalLevels.GREEN,a.fields.get("rsrp").getTag());
+        assertEquals(SignalLevels.ORANGE,a.fields.get("rsrq").getTag());
+        assertEquals(SignalLevels.YELLOW,a.fields.get("snr").getTag());
+        var neighbor=(LinearLayout)a.ui.neighborTable.getChildAt(1);
+        assertEquals(SignalLevels.YELLOW,neighbor.getChildAt(2).getTag());
+        a.radio.clear();a.refresh();
+        assertEquals(SignalLevels.GRAY,a.fields.get("rsrp").getTag());
+        assertEquals(SignalLevels.GRAY,a.fields.get("snr").getTag());
+    }
+
     @Test public void neighborsFollowServingCellAndRefresh()throws Exception{
         a.show(0);
         var table=a.ui.neighborTable;
@@ -92,7 +180,7 @@ public class FieldUiTest {
         a.survey.name="Bâtiment A · Niveau 1";
         a.voice.ready=true;a.voice.path="Écho ALE";a.voice.sdkCount=9;a.voice.mos="4.20";
         a.voice.rtt="42";a.voice.jitter="6";a.voice.pctLost="0.3";
-        a.radio.rsrp="-91";a.radio.rsrq="-10";a.radio.snr="17";a.radio.band="B38";a.radio.pci="205";
+        a.radio.rsrp="-91";a.radio.rsrq="-10";a.radio.snr="17";a.radio.band="B38";a.radio.pci="205";a.radio.measured=Voice.now();
         a.radio.route="Mobile";a.radio.status="LTE";
         a.refresh();assertEquals("4.20",a.ui.gauge.score);assertEquals("Bonne qualité",a.ui.gauge.caption);
         assertEquals("42 ms",a.fields.get("qRtt").getText().toString());
@@ -101,6 +189,65 @@ public class FieldUiTest {
         assertEquals("4.20",a.ui.gauge.score);
         a.startStop();assertTrue(a.survey.running());assertEquals("",a.ui.gauge.score);
     }
+    private Bitmap awaitHeat()throws Exception{
+        for(int i=0;i<500&&a.plan.overlay==null;i++){
+            Thread.sleep(10);Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertNotNull(a.plan.overlay);
+        return a.plan.overlay;
+    }
+    private CompoundButton showRadioPlan(int columns){
+        a.image=TerrainTest.factory();
+        a.selectLayer(Plot.RSRP);
+        Radio radio=new Radio(a);
+        radio.pci="15";radio.measured=Voice.now();radio.snr="0";radio.rsrq="-11";
+        for(int row=0;row<5;row++)for(int col=0;col<columns;col++){
+            float x=((row%2==0?col:columns-1-col)+.5f)/columns;
+            radio.rsrp=Integer.toString(Math.round(-80-x*40+2*(row-2)));
+            a.survey.point(x,.15f+.17f*row,radio);
+        }
+        a.show(2);
+        var choices=new ArrayList<View>();
+        a.root.findViewsWithText(choices,"Carte de chaleur",View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1,choices.size());
+        return (CompoundButton)choices.get(0);
+    }
+    @Test public void denseHeatRevealsNumbersOnZoom()throws Exception{
+        showRadioPlan(20).performClick();
+        Bitmap heat=awaitHeat();
+        render("chaleur-100",360,800);
+        assertTrue(Plot.compactMarkers(a.plan.area,100,a.plan.d));
+        a.plan.zoomBy(2);a.refresh();
+        render("chaleur-zoom",360,800);
+        assertFalse(Plot.compactMarkers(a.plan.area,100,a.plan.d));
+        assertSame(heat,a.plan.overlay);
+    }
+    @Test public void heatPreviewTracksLayerValuesAndZoom()throws Exception{
+        var toggle=showRadioPlan(10);
+        assertFalse(toggle.isChecked());
+        toggle.performClick();
+        Bitmap first=awaitHeat();
+        render("chaleur",384,840);
+        a.plan.zoomBy(1.7f);a.refresh();
+        assertSame(first,a.plan.overlay);
+        a.selectLayer(Plot.DOWN);a.refresh();
+        assertNull(a.plan.overlay);
+        assertTrue(a.fields.get("legend").getText().toString().contains("Aucune mesure"));
+        a.survey.points.get(0)[3]=4.2f;a.refresh();
+        Bitmap second=awaitHeat();
+        a.survey.points.get(0)[3]=2.2f;a.refresh();
+        assertNotSame(second,awaitHeat());
+        a.selectLayer(7);a.refresh();
+        assertTrue(a.fields.get("legend").getText().toString().contains("Jaune ≥ 0"));
+        assertNotNull(awaitHeat());
+        a.show(1);a.show(2);
+        assertTrue(a.plan.heatEnabled);
+        var choices=new ArrayList<View>();
+        a.root.findViewsWithText(choices,"Carte de chaleur",View.FIND_VIEWS_WITH_TEXT);
+        choices.get(0).performClick();
+        assertFalse(a.plan.heatEnabled);assertNull(a.plan.overlay);
+    }
+
     @Test public void selectionDoesNotStartMeasurement()throws Exception{
         a.survey.begin("Zone de test");a.image=TerrainTest.factory();a.show(2);
         PointUi p=a.ui.points;

@@ -1,4 +1,5 @@
 <resources>
+    <string name="heat_map">Carte de chaleur</string>
     <string name="attach_gps">Joindre le GPS extérieur</string>
     <string name="save_login">Mémoriser sur cet appareil · stockage chiffré</string>
     <string name="consent_echo">J’autorise le test audio sur ce serveur.</string>

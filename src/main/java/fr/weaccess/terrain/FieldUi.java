@@ -9,6 +9,7 @@ import android.widget.*;
 import java.util.*;
 import static fr.weaccess.terrain.MainActivity.*;
 import static fr.weaccess.terrain.FieldArt.*;
+import static fr.weaccess.terrain.SignalLevels.Metric.*;
 
 /** Field navigation and quick measurement. All measurements come from the current survey. */
 final class FieldUi {
@@ -73,7 +74,7 @@ final class FieldUi {
         }
     }
     void menu(){
-        String[] list={"Compte Rainbow et MFA","Nom du parcours","Paramètres réseau","Importer un plan","Autorisations Android","Signaler un incident","Écran d’accueil · "+a.tabs[a.homePage()]};
+        String[] list={"Compte Rainbow et MFA","Nom du parcours","Paramètres réseau","Importer un plan","Autorisations Android","Signaler un incident","Écran d’accueil · "+a.tabs[a.homePage()],"Niveaux de signal"};
         new AlertDialog.Builder(a).setTitle("QualiSignal   ·   "+BuildConfig.VERSION_NAME)
           .setItems(list,(dlg,id)->{
             switch(id){
@@ -84,6 +85,7 @@ final class FieldUi {
                 case 4: a.permissions(true);break;
                 case 5: a.incident();break;
                 case 6: chooseHome();break;
+                case 7: new SignalDialog(a).show();break;
             }
         }).setNegativeButton("Fermer",null).show();
     }
@@ -99,6 +101,25 @@ final class FieldUi {
                 a.prefs.edit().putInt("homePage",TAB_ORDER[index]).apply();
                 dialog.dismiss();
             }).setNegativeButton("Annuler",null).show();
+    }
+
+    void liveSignals(String power,String quality,String snr){
+        Radio r=a.radio;
+        long age=r.age();
+        boolean fresh=age>=0&&age<=5000;
+        signal(a.fields.get(power),a.levels.rsrp,fresh?r.rsrp:"");
+        signal(a.fields.get(quality),a.levels.get(RSRQ),fresh?r.rsrq:"");
+        signal(a.fields.get(snr),a.levels.get(RSSNR),fresh?r.snr:"");
+    }
+
+    void signal(TextView view,SignalLevels.Scale scale,String value){
+        int color=value.isEmpty()?SignalLevels.GRAY:scale.color(Float.parseFloat(value));
+        if(view.getTag() instanceof Integer old&&old==color)return;
+        view.setTag(color);
+        GradientDrawable dot=a.bg(color,5);
+        dot.setBounds(0,0,dp(9),dp(9));
+        view.setCompoundDrawablePadding(dp(4));
+        view.setCompoundDrawables(dot,null,null,null);
     }
 
     void neighborCard(){
@@ -144,6 +165,7 @@ final class FieldUi {
                 TextView view=(TextView)row.getChildAt(j);
                 String value=a.val(values[j]);
                 if(!value.contentEquals(view.getText()))view.setText(value);
+                if(j>=2)signal(view,j==2?a.levels.rsrp:a.levels.get(RSRQ),cell.valid(Voice.now())?values[j]:"");
             }
         }
     }
@@ -242,6 +264,7 @@ final class FieldUi {
         Radio r=a.radio;
         a.set("quickCell",r.pci.isEmpty()?"Radio  ·  "+r.status:"LTE "+r.band+"   ·   PCI "+r.pci+(r.age()>5000?"   ·   Ancien":""));
         a.set("qP",unit(r.rsrp," dBm"));a.set("qQ",unit(r.rsrq," dB"));a.set("qS",unit(r.snr," dB"));
+        liveSignals("qP","qQ","qS");
         String audio=TestAudio.last,score=LocalScore.status;
         boolean analysis=v.trial.total>0&&v.trial.dialed>0&&!failed;
         a.set("quickAudio",active?"Audio  ·  "+v.state:failed?"Échec du test":analysis?score:"Écho Rainbow");

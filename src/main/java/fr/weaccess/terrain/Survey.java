@@ -50,8 +50,8 @@ final class Survey {
     SitePoint markCall(float x,float y,Radio r,String id){
         long t=Voice.now();
         SitePoint a=new SitePoint(points.size()+1,x,y,id,now(),t);
-        if(r.reading().valid(t))a.spot=r.reading();
-        a.pin[2]=a.spot==null||r.rsrp.isEmpty()?0:Integer.parseInt(r.rsrp);
+        SitePoint.Reading cell=r.reading();
+        if(cell.valid(t))a.setSpot(cell);
         points.add(a.pin);sites.add(a);pending=a;
         String old=statsId;statsId=";"+id+";terrain;";
         save("POINT","Appel P"+a.number+" · "+id,Voice.num(x*100,3),Voice.num(y*100,3));
@@ -78,13 +78,19 @@ final class Survey {
     // Writers are opened and closed on the main thread. Two windows can share filesDir.
     private static int openWriters;
     static boolean recording(){return openWriters>0;}
-    int rows,changes,markers,good,fresh;
+    int rows,changes,markers,fresh;
+    SignalLevels levels;
+    // Keep distinct sample counts so a threshold change also applies to the start of the run.
+    private final Map<Integer,Integer> powers=new HashMap<>();
     double sum=0;int worst=0;
     long start,elapsed,prevTs=-1,prevStats=-1;
     double minScore=Double.POSITIVE_INFINITY,lastScore=Double.NaN;
     String lastCodec="",maxLost="",maxConcealed="";
     boolean radioBreak=true;
-    Survey(Context c){root=new File(c.getFilesDir(),"sessions");root.mkdirs();}
+    Survey(Context c){
+        root=new File(c.getFilesDir(),"sessions");root.mkdirs();
+        levels=new SignalLevels(c.getSharedPreferences("terrain",Context.MODE_PRIVATE));
+    }
     static String fmt(long ms){long s=ms/1000;return String.format(Locale.FRANCE,"%02d:%02d:%02d",s/3600,(s/60)%60,s%60);}
     boolean running(){return writer!=null;}
     String now(){return fmt(running()?Voice.now()-start:elapsed);}
@@ -128,10 +134,7 @@ final class Survey {
         SitePoint point=new SitePoint(points.size()+1,x,y,Trial.id(),now(),time);
         point.state="Repère radio";point.manual=true;
         SitePoint.Reading cell=r.reading();
-        if(cell.valid(time)){
-            point.spot=cell;
-            if(!cell.p.isEmpty())point.pin[2]=Float.parseFloat(cell.p);
-        }
+        if(cell.valid(time))point.setSpot(cell);
         if(!walk.enabled){
             for(SitePoint.Reading neighbor:r.cells){
                 if(neighbor.valid(time))point.nearby.computeIfAbsent(neighbor.freq+"/"+neighbor.pci,
@@ -175,7 +178,7 @@ final class Survey {
             radioBreak=false;lastKey=key;lastPci=r.pci;
         }else if(!radioBreak){event("Cellule absente ou relevé ancien");radioBreak=true;}
         if(valid&&prevTs!=r.measured){
-            prevTs=r.measured;fresh++;sum+=strength;worst=Math.min(strength,worst);if(strength>=-105)good++;
+            prevTs=r.measured;recordPower(strength);
         }
         if(v.active&&!v.mos.isEmpty()){
             lastScore=Double.parseDouble(v.mos);minScore=Math.min(minScore,lastScore);lastCodec=v.codec;
@@ -195,10 +198,20 @@ final class Survey {
         if(echoes>0)return "Écho ALE "+ale+"/"+echoes+"   ·   ViSQOL A/R "+ar+"/"+echoes+"   ·   Appairés ↓ "+down+" ↑ "+up;
         return "Descendant  "+down+"/"+sites.size()+"     ·     Montant  "+up+"/"+sites.size()+"     ·     Deux sens  "+both+"/"+sites.size();
     }
-    String coverage(){return fresh==0?"—":Voice.num(100d*good/fresh,1)+" %";}
+    void recordPower(int strength){
+        fresh++;sum+=strength;worst=Math.min(strength,worst);
+        powers.merge(strength,1,Integer::sum);
+    }
+    String coverageLabel(){return "RSRP ≥ "+levels.rsrp.yellow+" dBm";}
+    String coverage(){
+        if(fresh==0)return "—";
+        int good=0;
+        for(var e:powers.entrySet())if(e.getKey()>=levels.rsrp.yellow)good+=e.getValue();
+        return Voice.num(100d*good/fresh,1)+" %";
+    }
     String[][] results(){return new String[][]{
         {"Durée de la session",now()},{"Relevés LTE distincts et récents",""+fresh},{"RSRP moyen",fresh==0?"—":Voice.num(sum/fresh,1)+" dBm"},
-        {"RSRP minimal",fresh==0?"—":worst+" dBm"},{"Relevés avec RSRP ≥ −105 dBm",coverage()},{"Changements de cellule observés",""+changes},
+        {"RSRP minimal",fresh==0?"—":worst+" dBm"},{"Relevés avec "+coverageLabel(),coverage()},{"Changements de cellule observés",""+changes},
         {"Défauts signalés par le technicien",""+markers},{"Dernier codec observé",val(lastCodec,"")},{"Dernier MOS moyen ALE (appel)",val(Voice.num(lastScore,2),"")},
         {"Pertes RX maximales par intervalle",val(maxLost," %")},{"Audio masqué maximal par intervalle",val(maxConcealed," %")},{"Repères sur plan",""+points.size()}};}
     static Paint paint(int color,int size,boolean bold){
@@ -257,7 +270,7 @@ final class Survey {
             }
             doc.finishPage();
 
-            report.write(doc);
+            report.write(doc,tables);
             WalkReport.render(doc,this);
             for(int start=0;start<events.size();start+=27){
                 Canvas c=doc.page();

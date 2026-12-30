@@ -83,10 +83,11 @@ final class FieldArt {
     /** Elapsed time and actual RSRP samples, with gaps for missing coverage. */
     static final class Trace extends View {
         final SitePoint point;
+        private final SignalLevels.Scale power;
         final float d;
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        public Trace(Context c){this(c,null);}
-        Trace(Context c,SitePoint s){super(c);point=s;d=getResources().getDisplayMetrics().density;if(s!=null)setContentDescription("Historique RSRP et changements de cellule du point "+s.number);}
+        public Trace(Context c){this(c,null,SignalLevels.Metric.RSRP.defaults);}
+        Trace(Context c,SitePoint s,SignalLevels.Scale power){super(c);point=s;this.power=power;d=getResources().getDisplayMetrics().density;if(s!=null)setContentDescription("Historique RSRP et changements de cellule du point "+s.number);}
         protected void onDraw(Canvas c){
             super.onDraw(c);
             if(point==null)return;
@@ -105,11 +106,12 @@ final class FieldArt {
             for(SitePoint.Reading r:rows){
                 float x=41+Math.min(1f,(r.time-point.start)/(float)duration)*(w-41);
                 if(prev!=null&&!r.id().equals(prev.id())){
-                    p.setColor(0xffffb855);p.setStrokeWidth(1.3f);c.drawLine(x,5,x,h,p);
+                    p.setColor(0xff88caff);p.setStrokeWidth(1.3f);c.drawLine(x,5,x,h,p);
                 }
                 if(!r.p.isEmpty()){
-                    float y=12+(h-12)*Math.max(0,Math.min(1,(-65-Float.parseFloat(r.p))/60f));
-                    p.setColor(ICE);p.setStrokeWidth(2.4f);
+                    float dbm=Float.parseFloat(r.p);
+                    float y=12+(h-12)*Math.max(0,Math.min(1,(-65-dbm)/60f));
+                    p.setColor(power.powerColor(dbm));p.setStrokeWidth(2.4f);
                     if(lx>=0&&prev!=null&&r.time-prev.time<=5000)c.drawLine(lx,ly,x,y,p);
                     c.drawCircle(x,y,2.5f,p);lx=x;ly=y;n++;
                 }else lx=-1;

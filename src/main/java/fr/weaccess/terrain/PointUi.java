@@ -9,6 +9,7 @@ import java.util.*;
 import static fr.weaccess.terrain.MainActivity.*;
 import static fr.weaccess.terrain.FieldArt.*;
 import static fr.weaccess.terrain.FieldUi.unit;
+import fr.weaccess.terrain.SignalLevels.Metric;
 
 /** Selecting a point is side-effect free. Only the explicit action may launch a test. */
 final class PointUi {
@@ -23,7 +24,7 @@ final class PointUi {
     TextView layer,mode;
     ProgressBar progress;
     float zoom=1,dx,dy;
-    static final String[] NAMES={"MOS descendant","MOS montant","MOS minimum","RSRP","MOS réseau","ViSQOL A/R"};
+    static final String[] NAMES={"MOS descendant","MOS montant","MOS minimum","RSRP","MOS réseau","ViSQOL A/R","RSRQ","RSSNR"};
     PointUi(MainActivity a,FieldUi ui){this.a=a;this.ui=ui;}
     int dp(int n){return a.dp(n);}
     void check(){
@@ -88,17 +89,22 @@ final class PointUi {
             a.add(a.button("Mesurer sans plan",()->a.show(1),SOFT),14);
             ui.footer(a::pick);ui.cta("Importer un plan",MINT);return;
         }
-        FrameLayout surface=new FrameLayout(a);
-        surface.setBackground(a.bg(0xffe6eef0,13));surface.setClipToOutline(true);
-        surface.addView(a.plan,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout tools=a.col();tools.setBackground(a.bg(CARD,12));tools.setElevation(dp(2));
+        a.plan.setBackground(a.bg(0xffe6eef0,13));a.plan.setClipToOutline(true);
+        int height=Math.max(190,Math.min(380,a.getResources().getConfiguration().screenHeightDp-502));
+        LinearLayout.LayoutParams par=new LinearLayout.LayoutParams(-1,dp(height));par.topMargin=dp(8);a.box.addView(a.plan,par);
+        var heat=a.heatSwitch();
+        a.plan.heatEnabled=heat.isChecked();
+        heat.setOnCheckedChangeListener((control,on)->{
+            a.prefs.edit().putBoolean(HeatMap.PREFERENCE,on).apply();
+            a.plan.heatEnabled=on;
+            a.refresh();
+        });
+        LinearLayout tools=a.row();tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.addView(heat,a.flex());
         tools.addView(ui.icon("plus","Agrandir le plan",()->a.plan.zoomBy(1.5f)));
         tools.addView(ui.icon("minus","Réduire le plan",()->a.plan.zoomBy(1/1.5f)));
         tools.addView(ui.icon("focus","Recentrer",()->a.plan.resetZoom()));
-        FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.BOTTOM);
-        fp.setMargins(0,0,dp(6),dp(6));surface.addView(tools,fp);
-        int height=Math.max(190,Math.min(380,a.getResources().getConfiguration().screenHeightDp-502));
-        LinearLayout.LayoutParams par=new LinearLayout.LayoutParams(-1,dp(height));par.topMargin=dp(8);a.box.addView(surface,par);
+        a.add(tools,2);
         a.add(ui.tracked("legend",12,DIM),6);
         ui.panel();
         row=a.row();row.setGravity(Gravity.CENTER_VERTICAL);
@@ -172,8 +178,8 @@ final class PointUi {
         a.add(ui.tracked("resultScore",38,ICE),0);
         ui.stats(true,"RTT moyen","pointRtt","Gigue","pointJitter","Pertes","pointLoss");
         a.add(a.txt("RSRP   ·   dBm",16,CARD,true),15);
-        a.box.addView(new Trace(a,result),new LinearLayout.LayoutParams(-1,dp(146)));
-        a.add(a.txt("Traits orange   ·   changements de cellule observés",12,0xffffbf72,false),4);
+        a.box.addView(new Trace(a,result,owner.levels.rsrp),new LinearLayout.LayoutParams(-1,dp(146)));
+        a.add(a.txt("Traits verticaux bleus   ·   changements de cellule observés",12,0xff88caff,false),4);
         a.add(ui.tracked("pointCell",15,ICE),12);
         ui.stats(true,"RSRP méd.","medP","RSRQ méd.","medQ","RSSNR méd.","medS");
         a.add(ui.tracked("pointEvent",14,SUB),7);
@@ -196,7 +202,12 @@ final class PointUi {
         Voice v=a.voice;boolean armed=v.trial.onPlan&&v.trial.armed;
         SitePoint p=picked();boolean run=owner.running();
         layer.setText(NAMES[a.layer]);
-        a.set("legend",a.layer==Plot.RSRP?"Vert ≥ −95   ·   Orange ≥ −105   ·   Rouge < −105 dBm":"Vert ≥ 4   ·   Orange ≥ 3,5   ·   Rouge < 3,5   ·   Gris sans note");
+        Metric metric=ReportMap.PLAN_LAYERS[a.layer].metric;
+        String legend=metric==null?"Vert ≥ 4   ·   Orange ≥ 3,5   ·   Rouge < 3,5   ·   Gris sans note":
+            owner.levels.get(metric).legend(metric.unit);
+        boolean samples=a.plan.updateHeat();
+        if(a.plan.heatEnabled)legend+=samples?"\nTeinte estimée autour des mesures, sans tenir compte des murs.":"\nAucune mesure disponible pour cette carte.";
+        a.set("legend",legend);
         mode.setText(armed?"Désarmer":"Appels sur plan");mode.setTextColor(armed?RED:MINT);
         String kind=armed?(v.trial.echo?"Écho ALE":"Station appairée"):a.bench.auto()?"Test réseau":"Relevé radio";
         a.set("point",pick==null?owner.points.size()+" repères":"Point P"+(index>0?index:owner.points.size()+1));
@@ -208,8 +219,13 @@ final class PointUi {
         a.set("pointHint",hint);
         SitePoint.Cell c=p==null?null:p.main();
         a.set("ppci",p==null?index>0?"—":a.val(a.radio.pci):c==null?"—":a.val(c.first.pci));
-        a.set("prsrp",unit(p==null?index>0?(pick[2]==0?"":""+(int)pick[2]):a.radio.rsrp:c==null?"":c.p()," dBm"));
-        a.set("psnr",unit(p==null?index>0?"":a.radio.snr:c==null?"":c.s()," dB"));
+        String power=p==null?index>0?(pick[2]==0?"":""+(int)pick[2]):a.radio.rsrp:c==null?"":c.p();
+        String snr=p==null?index>0?"":a.radio.snr:c==null?"":c.s();
+        boolean live=index==0,recent=!live||a.radio.age()>=0&&a.radio.age()<=5000;
+        SignalLevels levels=live?a.levels:owner.levels;
+        a.set("prsrp",unit(power," dBm"));a.set("psnr",unit(snr," dB"));
+        ui.signal(a.fields.get("prsrp"),levels.rsrp,recent?power:"");
+        ui.signal(a.fields.get("psnr"),levels.get(Metric.RSSNR),recent?snr:"");
         ui.cta(p!=null?"Voir le résultat":!run?"Démarrer le parcours":pick==null?"Sélectionner un point":index>0?"Nouveau point":armed||a.bench.auto()?"Lancer le test":"Enregistrer le repère",MINT);
         ui.action.setEnabled(p!=null||!run||pick!=null&&a.bench.run==null&&(!armed||rest<=0));
         ui.action.setAlpha(ui.action.isEnabled()?1:.62f);
@@ -236,7 +252,12 @@ final class PointUi {
         a.set("pointCell","PCI  "+(p.chain().isEmpty()?c==null?"—":a.val(c.first.pci):p.chain()));
         a.set("pointEvent","Coupures   "+a.val(m.cuts)+"    ·    Durée cumulée   "+unit(m.gap," ms"));
         if(diagnostic){
-            a.set("medP",unit(c==null?"":c.p()," dBm"));a.set("medQ",unit(c==null?"":c.q()," dB"));a.set("medS",unit(c==null?"":c.s()," dB"));return;
+            String power=c==null?"":c.p(),quality=c==null?"":c.q(),snr=c==null?"":c.s();
+            a.set("medP",unit(power," dBm"));a.set("medQ",unit(quality," dB"));a.set("medS",unit(snr," dB"));
+            ui.signal(a.fields.get("medP"),owner.levels.rsrp,power);
+            ui.signal(a.fields.get("medQ"),owner.levels.get(Metric.RSRQ),quality);
+            ui.signal(a.fields.get("medS"),owner.levels.get(Metric.RSSNR),snr);
+            return;
         }
         long wait=Math.max(0,(a.voice.trial.next-Voice.now()+999)/1000);
         boolean retry=owner.running()&&a.bench.run==null;

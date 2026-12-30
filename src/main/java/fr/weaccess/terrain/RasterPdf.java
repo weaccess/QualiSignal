@@ -5,9 +5,16 @@ import java.io.*;
 
 /** A4 pages at 144 dpi. Only the current page needs to be in memory. */
 final class RasterPdf implements Closeable {
+    enum Page {
+        PORTRAIT(595,842),LANDSCAPE(842,595);
+        final int width,height;
+        Page(int width,int height){this.width=width;this.height=height;}
+        String dimensions(){return "/Width "+(2*width)+" /Height "+(2*height)+" ";}
+    }
     private final DataOutputStream out;
     private final int[] offsets;
     private Bitmap sheet;
+    private Page orientation;
     private int id=3;
 
     // The local master contains the summary, one page per map, then the common pages.
@@ -27,8 +34,13 @@ final class RasterPdf implements Closeable {
         out.writeBytes("] >>\nendobj\n");
     }
     private void obj(int n)throws IOException{offsets[n]=out.size();out.writeBytes(n+" 0 obj\n");}
-    Canvas page(){
-        if(sheet==null)sheet=Bitmap.createBitmap(1190,1684,Bitmap.Config.ARGB_8888);
+    Canvas page(){return page(Page.PORTRAIT);}
+    Canvas page(Page format){
+        if(orientation!=format){
+            if(sheet!=null)sheet.recycle();
+            orientation=format;
+            sheet=Bitmap.createBitmap(format.width*2,format.height*2,Bitmap.Config.ARGB_8888);
+        }
         Canvas c=new Canvas(sheet);c.scale(2,2);return c;
     }
     void finishPage() throws IOException{
@@ -38,15 +50,47 @@ final class RasterPdf implements Closeable {
         jpeg.writeTo(out);
         endPage();
     }
+    // Alternate pages share the same atomic publication and lifetime as the CSV tables.
+    // Only the chosen JPEG is included in the exported PDF, with the original orientation.
+    private static File heatFile(File folder,ReportMap layer){
+        return new File(folder,"heat-"+layer.name()+".jpg");
+    }
+    void saveHeatPage(File folder,ReportMap layer)throws IOException{
+        try(OutputStream target=new BufferedOutputStream(new FileOutputStream(heatFile(folder,layer)))){
+            if(!sheet.compress(Bitmap.CompressFormat.JPEG,90,target))throw new IOException("Compression de la carte impossible");
+        }
+    }
+    private static File heatFolder(File pdf)throws IOException{
+        String name=pdf.getName();
+        File session=new File(pdf.getParentFile(),name.substring(0,name.length()-4));
+        File folder=tables(session);
+        return folder.equals(session)?null:folder;
+    }
+    static boolean hasHeat(File pdf,List<String> maps){
+        // A missing archive must not block export of the standard, self-contained PDF.
+        File folder;
+        try{folder=heatFolder(pdf);}catch(IOException unavailable){return false;}
+        if(folder==null)return false;
+        boolean found=false;
+        for(String name:maps){
+            ReportMap layer=ReportMap.valueOf(name);
+            if(!layer.supportsHeat())continue;
+            File page=heatFile(folder,layer);
+            if(!page.isFile()||page.length()==0)return false;
+            found=true;
+        }
+        return found;
+    }
     private void writePage(int size)throws IOException{
         obj(id);
-        out.writeBytes("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /Im0 "+(id+2)+" 0 R >> >> /Contents "+(id+1)+" 0 R >>\nendobj\n");
-        String commands="q\n595 0 0 842 0 0 cm\n/Im0 Do\nQ\nBT /F1 10 Tf 0.28 0.38 0.46 rg 517 33 Td ("+
+        int w=orientation.width,h=orientation.height;
+        out.writeBytes("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+w+" "+h+"] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /Im0 "+(id+2)+" 0 R >> >> /Contents "+(id+1)+" 0 R >>\nendobj\n");
+        String commands="q\n"+w+" 0 0 "+h+" 0 0 cm\n/Im0 Do\nQ\nBT /F1 10 Tf 0.28 0.38 0.46 rg "+(w-78)+" 33 Td ("+
             (id/3)+" / "+(offsets.length/3-1)+") Tj ET\n";
         obj(id+1);
         out.writeBytes("<< /Length "+commands.length()+" >>\nstream\n"+commands+"endstream\nendobj\n");
         obj(id+2);
-        out.writeBytes("<< /Type /XObject /Subtype /Image /Width 1190 /Height 1684 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+size+" >>\nstream\n");
+        out.writeBytes("<< /Type /XObject /Subtype /Image "+orientation.dimensions()+"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+size+" >>\nstream\n");
     }
     private void endPage()throws IOException{
         out.writeBytes("\nendstream\nendobj\n");
@@ -93,10 +137,14 @@ final class RasterPdf implements Closeable {
             return dir;
         }
     }
-    private static int nextImage(RandomAccessFile file)throws IOException{
+    private int nextImage(RandomAccessFile file)throws IOException{
         String line;
         while((line=file.readLine())!=null){
             if(!line.startsWith("<< /Type /XObject /Subtype /Image "))continue;
+            // A filtered export copies the original JPEG verbatim, including older portrait pages.
+            if(line.contains(Page.LANDSCAPE.dimensions()))orientation=Page.LANDSCAPE;
+            else if(line.contains(Page.PORTRAIT.dimensions()))orientation=Page.PORTRAIT;
+            else throw new IOException("Format de page inconnu");
             int size=Integer.parseInt(line.substring(line.lastIndexOf("/Length ")+8,line.length()-3));
             if(!"stream".equals(file.readLine())||size<=0||size>file.length()-file.getFilePointer())
                 throw new IOException("Image PDF incomplète");
@@ -105,7 +153,11 @@ final class RasterPdf implements Closeable {
         throw new IOException("Page PDF absente");
     }
     static void export(File pdf,OutputStream dest,Set<String> selected)throws IOException{
+        export(pdf,dest,selected,false);
+    }
+    static void export(File pdf,OutputStream dest,Set<String> selected,boolean heat)throws IOException{
         if(selected==null){MainActivity.transfer(pdf,dest);return;}
+        File folder=heat?heatFolder(pdf):null;
         try(RandomAccessFile file=new RandomAccessFile(pdf,"r")){
             String[] fields=header(file);
             if(fields==null)throw new IOException("Format de rapport incompatible");
@@ -116,10 +168,24 @@ final class RasterPdf implements Closeable {
             byte[] buffer=new byte[32768];
             try(RasterPdf copy=new RasterPdf(dest,pages-maps.size()+kept.size(),kept)){
                 for(int i=0;i<pages;i++){
-                    int bytes=nextImage(file);
-                    if(i>0&&i<=maps.size()&&!selected.contains(maps.get(i-1))){
-                        file.seek(file.getFilePointer()+bytes);
-                        continue;
+                    int bytes=copy.nextImage(file);
+                    if(i>0&&i<=maps.size()){
+                        String name=maps.get(i-1);
+                        if(!selected.contains(name)){
+                            file.seek(file.getFilePointer()+bytes);
+                            continue;
+                        }
+                        if(heat&&ReportMap.valueOf(name).supportsHeat()){
+                            if(folder==null)throw new IOException("Carte de chaleur indisponible");
+                            File alternate=heatFile(folder,ReportMap.valueOf(name));
+                            long size=alternate.length();
+                            if(size<=0||size>Integer.MAX_VALUE)throw new IOException("Carte de chaleur absente");
+                            file.seek(file.getFilePointer()+bytes);
+                            copy.writePage((int)size);
+                            MainActivity.transfer(alternate,copy.out);
+                            copy.endPage();
+                            continue;
+                        }
                     }
                     copy.writePage(bytes);
                     while(bytes>0){

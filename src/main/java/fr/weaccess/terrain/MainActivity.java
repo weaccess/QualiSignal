@@ -69,9 +69,11 @@ public class MainActivity extends ComponentActivity {
     SwitchCompat gps,via;
     TextView sandboxTab,productionTab;
     SharedPreferences prefs;
+    SignalLevels levels;
     LocationManager lm;Location fix;
     File exporting;
     Set<String> exportMaps;
+    boolean exportHeat;
     String lastError="";
     boolean wantCall;
     final LocationListener locations=new LocationListener(){
@@ -92,6 +94,7 @@ public class MainActivity extends ComponentActivity {
         });
         prefs=getSharedPreferences("terrain",MODE_PRIVATE);
         survey=new Survey(this);radio=new Radio(this);voice=new Voice(this::event);bench=new Bench(this);walking=new WalkUi(this);
+        levels=survey.levels;
         lm=getSystemService(LocationManager.class);
         root=col();root.setBackgroundColor(CARD);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
@@ -184,13 +187,13 @@ public class MainActivity extends ComponentActivity {
             card("Cellule de service");field("cell",23,FG);field("network",12,DIM);
             metric("RSRP · dBm","rsrp","RSRQ · dB","rsrq","RSSNR · dB","snr");
             metric("RSSI · dBm","rssi","CQI","cqi","Timing Adv.","ta");
-            chart=new Plot(this,false);chart.data=survey;box.addView(chart,new LinearLayout.LayoutParams(-1,dp(122)));
+            chart=new Plot(this,false);chart.data=survey;chart.power=levels.rsrp;box.addView(chart,new LinearLayout.LayoutParams(-1,dp(122)));
             field("age",12,DIM);metric("EARFCN","earfcn","TAC","tac","ECI","eci");
             if(!fine())add(button("Autoriser les mesures LTE",()->permissions(false),MINT),10);
             ui.neighborCard();
             card("Parcours");label=input("Site et zone",survey.running()?survey.name:name(),false);label.setEnabled(!survey.running());add(label,9);
             gps=new SwitchCompat(this);gps.setText(R.string.attach_gps);gps.setTextColor(FG);gps.setTextSize(14);gps.setChecked(prefs.getBoolean("gps",false));gps.setOnCheckedChangeListener((w,b)->{prefs.edit().putBoolean("gps",b).apply();gpsUpdate();});add(gps,12);field("gps",12,DIM);
-            metric("Transitions","changes","RSRP ≥ −105","cover");
+            metric("Transitions","changes",survey.coverageLabel(),"cover");
             text("Le graphique couvre environ 60 s. Une transition de cellule reste à confirmer dans les traces eNodeB.");
             pair("Autorisations",()->permissions(false),"Localisation",()->startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));break;
         case 1:
@@ -295,7 +298,7 @@ public class MainActivity extends ComponentActivity {
             set("cell",r.pci.isEmpty()?r.status:"PCI "+r.pci+"   ·   "+r.band);
             set("network","PLMN "+val(r.plmn)+"    /    SIM données "+(r.dataId<0?"—":r.dataId));
             set("rsrp",val(r.rsrp));set("rsrq",val(r.rsrq));set("snr",val(r.snr));
-            int p=r.rsrp.isEmpty()||r.age()>5000?0:Integer.parseInt(r.rsrp);fields.get("rsrp").setTextColor(p==0?DIM:p>=-95?MINT:p>=-105?ORANGE:RED);
+            ui.liveSignals("rsrp","rsrq","snr");
             set("rssi",val(r.rssi));set("cqi",val(r.cqi));set("ta",val(r.ta));
             set("earfcn",val(r.freq));set("tac",val(r.tac));set("eci",val(r.ci));
             ui.refreshNeighbors();
@@ -317,7 +320,7 @@ public class MainActivity extends ComponentActivity {
         }else{
             set("planStats",loadingScores?"Lecture du ZIP…":s.mapSummary());
             set("res",deletingReports?"Suppression en cours…":s.name.isEmpty()?"Aucune session":s.name);set("incidents",""+s.markers);
-            set("summary","RSRP ≥ −105 dBm    "+s.coverage()+"     /     MOS ALE    "+val(Voice.num(s.lastScore,2))+(reporting?"\nGénération du PDF…":""));
+            set("summary",s.coverageLabel()+"    "+s.coverage()+"     /     MOS ALE    "+val(Voice.num(s.lastScore,2))+(reporting?"\nGénération du PDF…":""));
             set("events",s.logs.isEmpty()?"Aucun événement":String.join("\n\n",s.logs));
         }
     }
@@ -495,14 +498,14 @@ public class MainActivity extends ComponentActivity {
             survey.sample(radio,voice,fix);
             if(!survey.running()){toast("Vérifier le stockage");return;}
             String key=Trial.id();
-            if(survey.sites.isEmpty()&&layer==Plot.RSRP)selectLayer(voice.trial.echo?Plot.ALE:Plot.DOWN);
+            if(survey.sites.isEmpty()&&ReportMap.PLAN_LAYERS[layer].metric!=null)selectLayer(voice.trial.echo?Plot.ALE:Plot.DOWN);
             SitePoint a=survey.markCall(x,y,radio,key);a.metrics.echo=voice.trial.echo;
             if(bench.auto())bench.start(a.number,key,a.pin,true);
             if(!voice.place(key)){a.end(Voice.now(),false);a.state="Échec du lancement";survey.settle(voice,radio,false);}
             else survey.sample(radio,voice,fix);
         }else if(!voice.trial.armed){
             SitePoint point=survey.point(x,y,radio);
-            if(survey.sites.isEmpty())selectLayer(Plot.RSRP);
+            if(survey.sites.isEmpty()&&ReportMap.PLAN_LAYERS[layer].metric==null)selectLayer(Plot.RSRP);
             if(bench.auto())bench.start(point.number,point.key,point.pin,false);
         }
         else{toast("Arrêter la série dans Mesure avant de tester sur le plan");return;}
@@ -755,6 +758,15 @@ public class MainActivity extends ComponentActivity {
                 .setPositiveButton("Fermer",null).show();
         }
     }
+    SwitchCompat heatSwitch(){
+        SwitchCompat control=new SwitchCompat(this);
+        control.setText(R.string.heat_map);
+        control.setTextColor(FG);
+        control.setTextSize(14);
+        control.setMinHeight(dp(44));
+        control.setChecked(prefs.getBoolean(HeatMap.PREFERENCE,false));
+        return control;
+    }
     void choose(String ext){
         if(deletionInProgress())return;
         if(exporting!=null){toast("Export en cours");return;}
@@ -781,20 +793,42 @@ public class MainActivity extends ComponentActivity {
                     labels[j]=layer.title;
                     checked[j]=layer.defaultSelection||maps.size()==1;
                 }
-                new AlertDialog.Builder(this).setTitle("Cartes à inclure dans le PDF")
-                    .setMultiChoiceItems(labels,checked,(dialog,index,on)->checked[index]=on)
+                AlertDialog.Builder options=new AlertDialog.Builder(this);
+                boolean available=RasterPdf.hasHeat(pdf,maps);
+                SwitchCompat heat=heatSwitch();
+                if(available){
+                    LinearLayout title=col();
+                    title.setPadding(dp(22),dp(17),dp(22),0);
+                    title.addView(txt("Cartes à inclure dans le PDF",19,FG,true));
+                    title.addView(heat);
+                    title.addView(txt("Estimation autour des points de mesure. Le bilan de mobilité reste inchangé.",13,DIM,false));
+                    options.setCustomTitle(title);
+                }else options.setTitle("Cartes à inclure dans le PDF");
+                Runnable updateStyle=()->{
+                    boolean enabled=false;
+                    for(int j=0;j<checked.length;j++)if(checked[j]&&ReportMap.valueOf(maps.get(j)).supportsHeat())enabled=true;
+                    heat.setEnabled(available&&enabled);
+                };
+                updateStyle.run();
+                options.setMultiChoiceItems(labels,checked,(dialog,index,on)->{
+                        checked[index]=on;updateStyle.run();
+                    })
                     .setNegativeButton("Annuler",null)
                     .setPositiveButton("Continuer",(dialog,button)->{
                         Set<String> selected=new HashSet<>();
                         for(int j=0;j<checked.length;j++)if(checked[j])selected.add(maps.get(j));
-                        createExport(target,selected);
+                        createExport(target,selected,heat.isEnabled()&&heat.isChecked());
                     }).show();
             }catch(IOException|IllegalArgumentException e){toast("Impossible de lire la liste des cartes");}
         }).show();
     }
     void createExport(File target,Set<String> maps){
+        createExport(target,maps,false);
+    }
+    void createExport(File target,Set<String> maps,boolean heat){
         exporting=target;
         exportMaps=maps;
+        exportHeat=heat;
         String name=target.getName();
         String mime=name.endsWith(".zip")?"application/zip":name.endsWith(".pdf")?"application/pdf":"text/csv";
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime)
@@ -804,7 +838,7 @@ public class MainActivity extends ComponentActivity {
     public void onActivityResult(int req,int result,Intent i){
         super.onActivityResult(req,result,i);
         if(result!=RESULT_OK||i==null||i.getData()==null||deletingReports){
-            if(req==12){exporting=null;exportMaps=null;}
+            if(req==12){exporting=null;exportMaps=null;exportHeat=false;}
             if(req==11){planSource=null;allowPendingReturns=false;}
             return;
         }
@@ -844,12 +878,13 @@ public class MainActivity extends ComponentActivity {
         }else if(req==12&&exporting!=null){
             File src=exporting;
             Set<String> selected=exportMaps;
-            exportMaps=null;
+            boolean heat=exportHeat;
+            exportMaps=null;exportHeat=false;
             ReportStore.execute(()->{
                 boolean success;
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                    if(src.getName().endsWith(".zip"))bundle(src,out,selected);
-                    else if(src.getName().endsWith(".pdf"))RasterPdf.export(src,out,selected);
+                    if(src.getName().endsWith(".zip"))bundle(src,out,selected,heat);
+                    else if(src.getName().endsWith(".pdf"))RasterPdf.export(src,out,selected,heat);
                     else transfer(src,out);
                     success=true;
                 }catch(Exception e){success=false;}
@@ -865,13 +900,16 @@ public class MainActivity extends ComponentActivity {
         bundle(src,out,null);
     }
     static void bundle(File src,OutputStream out,Set<String> maps)throws IOException{
+        bundle(src,out,maps,false);
+    }
+    static void bundle(File src,OutputStream out,Set<String> maps,boolean heat)throws IOException{
         String base=src.getName().replace(".zip","");
         try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(out))){
             for(String suffix:new String[]{".csv",".pdf"}){
                 File f=new File(src.getParentFile(),base+suffix);
                 if(!f.isFile())continue;
                 zip.putNextEntry(new ZipEntry(f.getName()));
-                if(suffix.equals(".pdf"))RasterPdf.export(f,zip,maps);
+                if(suffix.equals(".pdf"))RasterPdf.export(f,zip,maps,heat);
                 else transfer(f,zip);
                 zip.closeEntry();
             }

@@ -45,6 +45,7 @@ final class SitePoint {
     final ArrayList<String> transitions=new ArrayList<>();
     final ArrayList<Reading> timeline=new ArrayList<>();
     final int number;
+    static final int PIN_RSRQ=7,PIN_RSSNR=8;
     final float[] pin;
     final String key,when;
     final long start;
@@ -56,7 +57,13 @@ final class SitePoint {
     long talkMs,closed,activeAt;
     Reading spot;
     SitePoint(int no,float x,float y,String id,String stamp,long started){
-        number=no;pin=new float[]{x,y,0,Float.NaN,Float.NaN,Float.NaN,Float.NaN};key=id;when=stamp;start=started;
+        number=no;pin=new float[]{x,y,0,Float.NaN,Float.NaN,Float.NaN,Float.NaN,Float.NaN,Float.NaN};key=id;when=stamp;start=started;
+    }
+    void setSpot(Reading reading){
+        spot=reading;
+        pin[2]=reading.p.isEmpty()?0:Float.parseFloat(reading.p);
+        pin[PIN_RSRQ]=reading.q.isEmpty()?Float.NaN:Float.parseFloat(reading.q);
+        pin[PIN_RSSNR]=reading.s.isEmpty()?Float.NaN:Float.parseFloat(reading.s);
     }
     static String fmt(double v){return Double.isFinite(v)?Voice.num(v,2):"";}
     static String median(double[] a){
@@ -119,7 +126,12 @@ final class SitePoint {
         closed=now;finished=true;
         talkMs=activeAt>0?Math.max(0,now-activeAt):0;
         state=(cancelled||interrupted)?"Interrompu":connected?"Sans note":"Non établi";
-        Cell c=main();if(c!=null&&!c.power.isEmpty())pin[2]=(float)LocalScore.median(c.power);
+        Cell c=main();
+        if(c!=null){
+            if(!c.power.isEmpty())pin[2]=(float)LocalScore.median(c.power);
+            pin[PIN_RSRQ]=c.quality.isEmpty()?Float.NaN:Float.parseFloat(c.q());
+            pin[PIN_RSSNR]=c.snr.isEmpty()?Float.NaN:Float.parseFloat(c.s());
+        }
     }
     void finishScore(File dir){
         if(metrics.echo){

@@ -2,6 +2,32 @@
 
 Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Depuis la V2.8.0, l’icône porte le nom **QualiSignal**. Le paquet Android reste `fr.weaccess.terrain`. Installer la version signée par-dessus la précédente pour conserver les sessions et le coffre local.
 
+## V2.10.0 · Niveaux de signal et cartes de chaleur
+
+### Niveaux de signal et plans
+
+Dans **Réglages → Niveaux de signal**, saisir les trois valeurs minimales incluses pour chaque indicateur. Chaque seuil doit être strictement inférieur à celui qui le précède. Le bouton **Rétablir les valeurs par défaut** remplit le formulaire. **Enregistrer** applique les modifications et les mémorise sur le téléphone.
+
+| Indicateur | Vert | Jaune | Orange | Rouge |
+|---|---|---|---|---|
+| RSRP (dBm) | ≥ −95 | −105 à < −95 | −115 à < −105 | < −115 |
+| RSRQ (dB) | ≥ −10 | −15 à < −10 | −20 à < −15 | < −20 |
+| RSSNR (dB) | ≥ 13 | 0 à < 13 | −5 à < 0 | < −5 |
+
+Le gris identifie les valeurs indisponibles ou trop anciennes. Un RSSNR de 0 dB reste une mesure valide. Les seuils de couleur ne changent ni les données brutes ni les alertes de mobilité. La couverture RSRP indique la part des relevés valides en vert ou jaune. Un changement de seuil recalcule ce pourcentage pour tout le parcours en cours. Les parcours clôturés conservent leurs seuils, y compris si un retour MOS complète le rapport.
+
+Les cartes du PDF adaptent le diamètre des repères à la surface du plan, au nombre de points et à la distance entre voisins. Un trait fin relie un numéro décalé à sa position réelle. Les flèches du parcours relient les positions mesurées. Pour plus de dix points, la page de carte passe en A4 paysage si cela agrandit le plan. Les tableaux et les fiches restent en portrait.
+
+### Carte de chaleur
+
+Dans **Plan → Points fixes**, choisir l’indicateur puis activer **Carte de chaleur** sous le plan. L’affichage par points reste le choix initial. Le téléphone mémorise le réglage. Sur un plan dense, zoomer pour retrouver les numéros des repères.
+
+La teinte représente une estimation locale du RSRP, du RSRQ, du RSSNR ou des notes vocales disponibles. Les mesures proches ont plus de poids. La couleur suit les seuils du parcours et s’estompe jusqu’à devenir transparente au-delà d’un rayon limité à 14 % du grand côté du plan et à 26 % du petit côté. Le calcul ignore les murs et les obstacles. Les zones sans teinte restent sans estimation.
+
+Chaque repère conserve la couleur de sa propre mesure. Les valeurs absentes apparaissent en gris et sont exclues du calcul. Plusieurs essais au même endroit contribuent à la moyenne locale et restent distincts dans les fiches. Les statistiques et les fichiers CSV utilisent uniquement les mesures enregistrées.
+
+Dans **Rapports → Exporter PDF** ou **Exporter ZIP**, choisir la session puis vérifier le réglage **Carte de chaleur** au-dessus de la liste des cartes. Il reprend le choix du plan et peut être modifié pour cet export. Le rapport contient une page par carte sélectionnée. Le tracé seul et le bilan de mobilité ne changent pas. Les deux rendus sont conservés dans le stockage privé de l’application pour les nouveaux rapports. Les anciennes sessions sans ce second rendu restent exportables avec leurs cartes d’origine.
+
 ## V2.9.0 · Rapports et mesures
 
 - **Export PDF et ZIP** propose les cartes disponibles pour la session. Les fiches regroupent les résultats radio, voix et réseau par point. Le PDF et ses tableaux sont préparés ensemble. En cas d’échec de la mise à jour, la version complète précédente reste exportable. Les rapports des versions antérieures restent disponibles.
@@ -15,7 +41,7 @@ Application Android de mesure de la qualité vocale sur Rainbow et de la mobilit
 - **Mesure** est l’accueil par défaut. Dans **Réglages → Écran d’accueil**, choisir l’un des cinq onglets. Ce choix est mémorisé pour le prochain démarrage et le bouton Retour. La jauge affiche le MOS réseau estimé par Rainbow, avec le RTT moyen, la dernière gigue et les pertes disponibles. Les niveaux de la cellule sont les relevés courants du téléphone. Un tiret indique une valeur indisponible. Les repères de qualité (4 et 3,5) sont indicatifs.
 - **Connexion Rainbow** ouvre la connexion. Les réglages du bandeau et **Compte Rainbow** permettent de choisir le serveur et d’accéder au MFA. Après connexion, **Lancer le test d’écho** prépare l’essai sur un mobile. Les tests à deux téléphones, le poste PBX et les statistiques détaillées sont accessibles par **Tests avancés**.
 - **Plan** permet de choisir une image et de basculer entre points fixes et marche. Pour les appels, démarrer une mesure, choisir **Appels sur plan**, puis le trajet. Toucher une position pour la sélectionner et confirmer avec **Lancer le test**. Sans appel ni test réseau armé, utiliser **Enregistrer le repère**. En marche, chaque toucher continue à poser directement un repère de passage.
-- **Voir le résultat** ouvre la fiche d’un essai voix. **Diagnostic radio** affiche les relevés horodatés du point et les cellules voisines. Un trait orange marque un changement de cellule observé. Les périodes sans mesure récente ne sont pas interpolées. **Retester ce point** crée une nouvelle mesure à la même position. Les essais précédents restent disponibles dans **Tous les points**.
+- **Voir le résultat** ouvre la fiche d’un essai voix. **Diagnostic radio** affiche les relevés horodatés du point et les cellules voisines. Un trait vertical bleu marque un changement de cellule observé. Les périodes sans mesure récente ne sont pas interpolées. **Retester ce point** crée une nouvelle mesure à la même position. Les essais précédents restent disponibles dans **Tous les points**.
 - Dans **Radio**, le tableau sous **Cellule de service** indique le PCI, l’EARFCN, le RSRP (dBm) et le RSRQ (dB) de chaque voisine LTE publiée par le modem. **Réseau** et **Rapports** donnent accès aux tests de données et aux exports. Le drapeau sert à signaler un incident pendant le parcours. Le bouton **Arrêter** du bandeau clôt le parcours et prépare le rapport.
 - **Rapports → Supprimer tous les rapports → Tout supprimer** efface définitivement les sessions locales, leurs PDF, les mesures CSV, les notes ViSQOL et les enregistrements audio associés. Terminer la mesure et attendre les retours MOS, les calculs et les exports avant de confirmer. Les fichiers déjà exportés, les paramètres et les accès Rainbow sont conservés.
 
@@ -38,18 +64,18 @@ Le workflow [QualiSignal Android](https://github.com/weaccess/QualiSignal/action
 
 Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. L’artefact signed-… conserve l’APK et son empreinte pendant un jour. Cet essai ne crée ni tag ni release.
 
-Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.9.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
+Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.10.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
 
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v2.9.0 -m "QualiSignal 2.9.0"
-git push origin refs/tags/v2.9.0
+git tag -a v2.10.0 -m "QualiSignal 2.10.0"
+git push origin refs/tags/v2.10.0
 ```
 
 Le commit doit appartenir à `main`. Le workflow vérifie le numéro, exécute les tests, compile, signe, vérifie le certificat puis crée une nouvelle release avec l’APK, son fichier SHA-256 et les notes de version. Une release existante est conservée. Le tag doit être créé par un utilisateur autorisé, sans utiliser le jeton automatique d’un autre workflow.
 
-Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.9.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
+Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.10.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
 
 La signature nécessite les deux secrets d’environnement `ANDROID_KEYSTORE_B64` et `ANDROID_KEYSTORE_PASSWORD` dans `android-signing`. Réserver cet environnement à la branche `main` et aux tags `v*.*.*`. Les modifications du workflow et les droits de création de tags doivent rester sous le contrôle des mainteneurs de confiance. Ne jamais déposer de clé privée, de mot de passe ou d’identifiants Rainbow dans Git. Conserver une sauvegarde indépendante du fichier de signature et de son mot de passe.
 
@@ -166,7 +192,7 @@ Le MOS descendant est disponible directement sur le mobile. Chaque station mesur
 ## Rapport et exports depuis le mobile
 
 - **Exporter PDF** ou **Exporter ZIP** ouvre la liste des sessions. Choisir la session, cocher les cartes à joindre au PDF et toucher **Continuer**. Décocher toutes les cartes pour ne garder que les bilans, les fiches et le journal. Ce choix s’applique uniquement à cet export. Les anciens rapports sans index de cartes sont exportés en entier.
-- **Cartes** propose uniquement les mesures disponibles sur le plan. Les flèches relient les points dans l’ordre des essais. Le trajet entre deux points est indicatif. Une seule page est produite par carte. Jusqu’à dix points, le comparatif figure sous le plan. Au-delà, le rapport regroupe jusqu’à 50 points par page de comparatif. En marche, la carte des transitions inclut le bilan de mobilité. Les repères gris indiquent une donnée absente. Les seuils de couleur sont indicatifs. Pour les MOS, le vert commence à 4 et l’orange à 3,5. Pour le RSRP, les seuils sont −95 et −105 dBm, pour le RSRQ −10 et −15 dB et pour le RSSNR 13 et 0 dB. La carte du minimum exige une note dans chaque sens au même point.
+- **Cartes** propose uniquement les mesures disponibles sur le plan. Les flèches relient les points dans l’ordre des essais. Le trajet entre deux points est indicatif. Une seule page est produite par carte. Jusqu’à dix points, le comparatif figure sous le plan. Au-delà, le rapport regroupe jusqu’à 50 points par page de comparatif. En marche, la carte des transitions inclut le bilan de mobilité. Les repères gris indiquent une donnée absente. Chaque carte radio affiche les seuils du parcours. Pour les MOS, le vert commence à 4 et l’orange à 3,5. La carte du minimum exige une note dans chaque sens au même point.
 - **Mesures par point** réunit quatre fiches par page. Le bandeau présente les scores voix. Les cellules LTE et les essais réseau sont affichés côte à côte. Deux essais au même emplacement conservent leurs numéros respectifs. Les coordonnées restent dans les CSV.
 - **Exporter ZIP** ajoute au PDF les fichiers points.csv et cellules.csv pour les sessions comportant des points fixes, y compris les repères radio manuels sans appel. Pour ces repères, les champs voix restent vides. Le premier réunit positions en pourcentage, identifiants, temps, états, notes par phrase et par sens, MOS minimum, origine du retour montant, MOS ALE, accès, cellule principale, niveaux, succession des PCI et nombre de voisines. Le second fournit une ligne par point et cellule observée avec les niveaux disponibles. Le ZIP contient également les enregistrements locaux. Le traiter comme un document sensible.
 - **Exporter CSV** seul conserve la chronologie brute. Les lignes MES d’un essai sur plan reprennent ses coordonnées. Les colonnes X et Y sont mesurées depuis le coin supérieur gauche de l’image, quelle que soit la position du zoom dans l’interface.
@@ -177,7 +203,7 @@ Les observations s’étendent du lancement au raccrochage, sonnerie comprise. U
 
 La cellule principale est celle qui totalise le plus de relevés distincts. En cas d’égalité, la première observée est retenue. Les médianes de RSRP, RSRQ et RSSNR sont calculées séparément sur les valeurs disponibles de chaque cellule. Le RSSNR est exprimé en dB, avec conversion des dixièmes de dB pour Android 10. Les voisines LTE sont regroupées par fréquence EARFCN et PCI. Les trois plus fortes en RSRP maximal sont présentées dans le PDF avec leur RSRP médian. Le CSV les détaille toutes. Leur absence peut venir du modem ou des permissions. Un changement de PCI doit être vérifié avec les traces réseau.
 
-La carte colore les points effectivement testés, sans extrapolation entre les positions. Un score absent et un score faible ont des significations différentes. Toujours examiner le nombre de phrases et les échecs. Un appel de test sur plan concerne le trajet Rainbow direct. Depuis la V2.7 le trajet PBX dispose de son propre test de production.
+Les repères correspondent aux points effectivement testés. Seule l’option **Carte de chaleur** ajoute une estimation entre les positions proches. Un score absent et un score faible ont des significations différentes. Toujours examiner le nombre de phrases et les échecs. Un appel de test sur plan concerne le trajet Rainbow direct. Depuis la V2.7 le trajet PBX dispose de son propre test de production.
 
 
 ## Calcul ViSQOL sur Android
@@ -249,7 +275,7 @@ Les enregistrements et les plans peuvent être sensibles. Utiliser des comptes d
 ## Interpréter les résultats
 
 - Le CSV UTF-8 utilise le point-virgule et le point décimal. Les lignes MES représentent les mesures, EVT les événements et POINT les coordonnées en pourcentage du plan depuis le coin supérieur gauche. UTC et t_ms permettent une corrélation avec les journaux réseau. Synchroniser les horloges avant la campagne.
-- Boucle nominale de 500 ms. Android décide de la fraîcheur radio. Une ligne ne correspond pas nécessairement à un nouveau relevé. La synthèse compte les horodatages radio distincts avec un âge maximal de 5 s. Le seuil de −105 dBm est indicatif, à valider avec le client. Un changement de cellule reste à confirmer dans les traces Baicells ou EPC.
+- Boucle nominale de 500 ms. Android décide de la fraîcheur radio. Une ligne ne correspond pas nécessairement à un nouveau relevé. La synthèse compte les horodatages radio distincts avec un âge maximal de 5 s. Le seuil de couverture RSRP est réglable, avec une valeur initiale de −105 dBm. Un changement de cellule reste à confirmer dans les traces Baicells ou EPC.
 - MOS ALE moyen cumulé par appel, selon les relevés du SDK. La synthèse retient la dernière moyenne observée. Le numéro de relevé évite de surpondérer les valeurs répétées. La gigue RTP est distincte du délai moyen du tampon fourni par ALE. La perte RX vaut les pertes supplémentaires divisées par la somme des paquets reçus et perdus supplémentaires. Le masquage compare les écarts des compteurs concealedSamples et totalSamplesReceived. Les interruptions dépendent des compteurs implémentés par WebRTC. Aucun indicateur ne remplace une écoute de contrôle.
 - Un tiret ou une cellule vide signifie que la donnée est indisponible. Des statistiques absentes ne signifient jamais zéro perte. Les indicateurs RX décrivent la réception locale. Pour étudier l’autre sens, collecter aussi au poste distant. Le PDF inclut jusqu’à 2 000 événements et le plan s’il contient des points. Le CSV conserve les lignes détaillées.
 

@@ -138,7 +138,7 @@ public class TerrainTest {
         }
         a.selectServer(Environment.SANDBOX);c.pause().stop().destroy();
     }
-    private void collectInputs(View v,List<android.widget.EditText> l){
+    static void collectInputs(View v,List<android.widget.EditText> l){
         if(v instanceof android.widget.EditText e)l.add(e);
         if(v instanceof ViewGroup g)for(int j=0;j<g.getChildCount();j++)collectInputs(g.getChildAt(j),l);
     }
@@ -366,33 +366,144 @@ public class TerrainTest {
         assertSame(survey.net.runs.get(3),report.cards.get(5).run);
     }
 
-    @Test public void compactReportForFiftyPoints()throws Exception{
+    @Test public void radioThresholdsAndPlanColors(){
+        var defaults=SignalLevels.Metric.RSRP.defaults;
+        assertEquals(SignalLevels.GREEN,defaults.powerColor(-95));
+        assertEquals(SignalLevels.YELLOW,defaults.powerColor(-95.5f));
+        assertEquals(SignalLevels.YELLOW,defaults.powerColor(-105));
+        assertEquals(SignalLevels.ORANGE,defaults.powerColor(-105.5f));
+        assertEquals(SignalLevels.ORANGE,defaults.powerColor(-115));
+        assertEquals(SignalLevels.RED,defaults.powerColor(-115.5f));
+        assertEquals(SignalLevels.GRAY,defaults.powerColor(0));
+        assertEquals(SignalLevels.GRAY,defaults.powerColor(Float.NaN));
+        var app=RuntimeEnvironment.getApplication();
+        var editor=app.getSharedPreferences("terrain",0).edit();
+        SignalLevels.save(editor,SignalLevels.Metric.RSRP,new SignalLevels.Scale(-80,-90,-100));
+        editor.apply();
+        Survey survey=new Survey(app);
+        survey.points.add(new float[]{.1f,.2f,-95});
+        survey.points.add(new float[]{.2f,.3f,0});
+        PlanReport report=new PlanReport(survey,factory());
+        assertArrayEquals(new int[]{SignalLevels.ORANGE,SignalLevels.GRAY},report.maps.get(ReportMap.RSRP));
+        assertEquals(SignalLevels.YELLOW,ReportMap.RSSNR.color(0,survey.levels));
+        assertEquals(ReportMap.FAIR,ReportMap.DOWN.color(3.75f,survey.levels));
+    }
+
+    @Test public void heatUsesLocalValuesAndRespectsMissingSamples(){
+        var app=RuntimeEnvironment.getApplication();
+        Bitmap plan=Bitmap.createBitmap(480,240,Bitmap.Config.ARGB_8888);
+        Survey survey=new Survey(app);
+        var samples=survey.points;
+        samples.add(new float[]{.05f,.05f,0});
+        assertNull(new HeatMap(plan,ReportMap.RSRP,survey.levels,samples,null).render());
+        samples.add(new float[]{211f/479,120f/239,-90});
+        samples.add(new float[]{267f/479,120f/239,-110});
+        var map=new HeatMap(plan,ReportMap.RSRP,survey.levels,samples,null);
+        assertEquals(2,map.count);
+        Bitmap overlay=map.render();
+        assertEquals(0,overlay.getPixel(24,12));
+        assertEquals(0,overlay.getPixel(211,190));
+        assertTrue(Color.alpha(overlay.getPixel(211,120))>Color.alpha(overlay.getPixel(211,170)));
+        assertTrue(Color.green(overlay.getPixel(211,120))>Color.red(overlay.getPixel(211,120)));
+        assertTrue(Color.green(overlay.getPixel(239,120))>190);
+        assertTrue(Color.red(overlay.getPixel(239,120))>230);
+        assertTrue(Color.green(overlay.getPixel(267,120))<175);
+        samples.get(2)[0]=211f/479;
+        var repeated=new HeatMap(plan,ReportMap.RSRP,survey.levels,samples,null);
+        assertFalse(map.sameAs(repeated));
+        Bitmap together=repeated.render();
+        assertTrue(Color.alpha(overlay.getPixel(239,120))>0);
+        assertTrue(Color.red(together.getPixel(211,120))>230);
+        assertTrue(Color.green(together.getPixel(211,120))>190);
+        assertEquals(Color.alpha(overlay.getPixel(211,120)),Color.alpha(together.getPixel(211,120)));
+        assertFalse(ReportMap.ROUTE.supportsHeat());assertFalse(ReportMap.MOBILITY.supportsHeat());
+        overlay.recycle();together.recycle();plan.recycle();
+    }
+
+    @Test public void adaptivePinsAvoidOverlapsAndStayOnPage(){
+        RectF bounds=new RectF(0,0,515,550);
+        RectF area=new RectF(0,145,515,405);
+        float previous=Float.MAX_VALUE;
+        for(int count:new int[]{10,50,100}){
+            ReportPins layout=new ReportPins(bounds,area);
+            for(int i=0;i<count;i++){
+                float[] position={.025f+(i%20)*.05f,.1f+(i/20)*.2f};
+                if(i>=40&&i<46)position=new float[]{.15f,.5f};
+                if(i==99)position=new float[]{1,1};
+                layout.add(position,Integer.toString(i+1),SignalLevels.GREEN,false);
+            }
+            layout.place();
+            float radius=layout.pins.get(0).radius;
+            assertTrue(radius<previous);
+            previous=radius;
+            for(var p:layout.pins){
+                assertTrue(p.radius>=6.8f);
+                assertTrue(p.cx>=bounds.left+p.radius&&p.cx<=bounds.right-p.radius);
+                assertTrue(p.cy>=bounds.top+p.radius&&p.cy<=bounds.bottom-p.radius);
+                for(var q:layout.pins)if(p!=q)
+                    assertTrue(p.label+" / "+q.label,Math.hypot(p.cx-q.cx,p.cy-q.cy)>=p.radius+q.radius);
+            }
+        }
+    }
+
+    @Test public void denseMapForFiftyPoints()throws Exception{
+        Survey survey=new Survey(RuntimeEnvironment.getApplication());
+        survey.name="SIMULATION   /   50 points de mesure";
+        survey.when="Site fictif   ·   Bâtiment 01";
+        Bitmap plan=factory();
+        int[] levels={-88,-92,-95,-98,-103,-105,-108,-112,-115,-119,-125,0};
+        for(int i=0;i<50;i++){
+            int row=i/10,col=row%2==0?i%10:9-i%10;
+            float x=.08f+col*.093f,y=.17f+row*.175f;
+            // Repeat a measurement in place, then cluster several readings near a doorway.
+            if(i==13)x=.08f+7*.093f;
+            if(i>=21&&i<=23){x=.16f+(i-21)*.012f;y=.49f;}
+            if(i==47){x=.18f;y=.86f;}
+            survey.points.add(new float[]{x,y,levels[i%levels.length]});
+        }
+        PlanReport report=new PlanReport(survey,plan);
+        assertEquals(List.of("RSRP"),report.mapNames());
+        try(var stream=new FileOutputStream("build/dense-"+Build.VERSION.SDK_INT+".pdf");
+            RasterPdf doc=new RasterPdf(stream,1,report.mapNames())){
+            report.write(doc,null);
+        }
+        plan.recycle();
+    }
+
+    @Test public void compactReportForFiftyPoints()throws Exception{compactReport(50);}
+    @Test public void compactReportForHundredPoints()throws Exception{compactReport(100);}
+    private void compactReport(int count)throws Exception{
         var app=RuntimeEnvironment.getApplication();
         Survey survey=new Survey(app);
         Radio radio=new Radio(app);
         Bitmap plan=factory();
         var config=new BenchLog.Config("iperf.lab",5201,5,1000,true,true,true,"192.0.2.1");
-        survey.begin("SIMULATION / 50 points");
+        survey.begin("SIMULATION / "+count+" points");
+        survey.when="Site fictif   ·   Bâtiment 01";
+        int width=count/5;
         radio.route="Mobile";
-        for(int i=1;i<=50;i++){
-            int row=(i-1)/10,col=(i-1)%10;
-            float x=.05f+.1f*(row%2==0?col:9-col);
-            SitePoint point=new SitePoint(i,x,.1f+row*.2f,"id"+i,Survey.fmt(i*60000L),1);
+        for(int i=1;i<=count;i++){
+            int row=(i-1)/width,col=(i-1)%width;
+            float x=(.5f+(row%2==0?col:width-1-col))/width,y=.18f+row*.17f;
+            if(count==100){
+                if(i==32)x=survey.points.get(i-2)[0];
+                if(i>=43&&i<=45){x=.15f+(i-43)*.012f;y=.49f;}
+                if(i==100){x=.99f;y=.98f;}
+            }
+            SitePoint point=new SitePoint(i,x,y,"id"+i,Survey.fmt(i*60000L),1);
             point.connected=true;
             point.activeAt=1000;
-            int level=-81-i%32;
-            point.observe(lte(200+row,level,2000),List.of(lte(210,-113,2000)),2100,"Mobile");
+            int level=-81-i%41;
+            boolean missing=i%37==0;
+            if(!missing)point.observe(lte(200+row,level,2000),List.of(lte(210,-113,2000)),2100,"Mobile");
             point.end(56000,false);
             Arrays.fill(point.down,4.2-(i%10)*.1);
             point.state="Mesuré";
             point.updatePin();
             survey.sites.add(point);
             survey.points.add(point.pin);
-            survey.fresh++;
-            survey.sum+=level;
-            survey.worst=Math.min(survey.worst,level);
-            if(level>=-105)survey.good++;
-            radio.pci=point.main().first.pci;
+            if(!missing)survey.recordPower(level);
+            radio.pci=missing?"":point.main().first.pci;
             radio.measured=Voice.now();
             var run=new BenchLog.Run(config,i,point.key,point.when,point.pin,radio);
             run.state="Terminé";
@@ -404,16 +515,41 @@ public class TerrainTest {
             survey.net.echo(config.pings[0],14+i%9,run,run.utc,run.when,"Repos",run.route,run.cell);
         }
         survey.close();
-        survey.elapsed=51*60000L;
+        survey.elapsed=(count+1)*60000L;
         survey.changes=4;
         PlanReport report=new PlanReport(survey,plan);
         assertEquals(List.of("RSRP","RSRQ","RSSNR","DOWN"),report.mapNames());
-        assertEquals(4+1+13,report.pages());
+        assertEquals(count==50?4+1+13:4+2+25,report.pages());
         survey.pdf(plan);
         File pdf=new File(survey.root,survey.base+".pdf");
-        try(var out=new FileOutputStream("build/points50-"+Build.VERSION.SDK_INT+".pdf")){
+        File selected=new File("build/points"+count+"-"+Build.VERSION.SDK_INT+".pdf");
+        try(var out=new FileOutputStream(selected)){
             RasterPdf.export(pdf,out,Set.of("RSRP"));
         }
+        assertTrue(RasterPdf.hasHeat(pdf,RasterPdf.maps(pdf)));
+        assertFalse(RasterPdf.hasHeat(selected,RasterPdf.maps(selected)));
+        File heat=new File("build/heat"+count+"-"+Build.VERSION.SDK_INT+".pdf");
+        try(var out=new FileOutputStream(heat)){
+            RasterPdf.export(pdf,out,Set.of("RSRP"),true);
+        }
+        assertEquals(List.of("RSRP"),RasterPdf.maps(heat));
+        assertFalse(Arrays.equals(Files.readAllBytes(selected.toPath()),Files.readAllBytes(heat.toPath())));
+        String pages=Files.readString(selected.toPath(),java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTrue(pages.contains("/Count "+(count==50?17:30)+" "));
+        assertEquals(1,pages.split("/MediaBox \\[0 0 842 595\\]",-1).length-1);
+        assertEquals(1,pages.split("/Width 1684 /Height 1190 ",-1).length-1);
+        if(count==100){
+            File zip=new File(survey.root,survey.base+".zip");
+            try(var out=new FileOutputStream(zip)){
+                MainActivity.bundle(zip,out,Set.of("RSRP"),true);
+            }
+            try(var archive=new java.util.zip.ZipFile(zip);
+                var in=archive.getInputStream(archive.getEntry(pdf.getName()))){
+                assertArrayEquals(Files.readAllBytes(heat.toPath()),in.readAllBytes());
+                assertFalse(archive.stream().anyMatch(e->e.getName().endsWith(".jpg")));
+            }
+        }
+        plan.recycle();
     }
 
     @Test public void exportDialogUsesArchivedMaps()throws Exception{
@@ -439,11 +575,25 @@ public class TerrainTest {
         assertEquals(3,list.getCount());
         assertTrue(list.isItemChecked(0));
         assertFalse(list.isItemChecked(2));
+        var choices=new ArrayList<View>();
+        dialog.getWindow().getDecorView().findViewsWithText(choices,"Carte de chaleur",View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1,choices.size());
+        var heat=(android.widget.CompoundButton)choices.get(0);
+        assertFalse(heat.isChecked());heat.performClick();
         list.performItemClick(list.getChildAt(2),2,2);
         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(Set.of("RSRP","RSSNR"),activity.exportMaps);
+        assertTrue(activity.exportHeat);
         assertEquals(survey.base+".zip",activity.exporting.getName());
+        activity.onActivityResult(12,MainActivity.RESULT_CANCELED,null);
+        assertFalse(activity.exportHeat);
+        File alternate=new File(RasterPdf.tables(survey.directory()),"heat-RSRP.jpg");
+        assertTrue(alternate.delete());
+        assertFalse(RasterPdf.hasHeat(pdf,RasterPdf.maps(pdf)));
+        var fallback=new ByteArrayOutputStream();
+        RasterPdf.export(pdf,fallback,Set.of("RSRP"));
+        assertTrue(fallback.size()>0);
         controller.pause().stop().destroy();
     }
 
@@ -468,7 +618,7 @@ public class TerrainTest {
                 if(j!=7){list.add(lte(201,-115+j,t));list.add(lte(206,-103-j,t));}
                 int value=signal[j]+k%3-1;
                 a.observe(lte(pc,value,t),list,t+100,"Mobile");
-                s.fresh++;s.sum+=value;s.worst=Math.min(s.worst,value);if(value>=-105)s.good++;
+                s.recordPower(value);
             }
             if(j<7){
                 a.connected=true;a.activeAt=4000;a.ale=Voice.num(Math.min(4.45,scores[j]+0.13),2);
@@ -502,6 +652,9 @@ public class TerrainTest {
         File master=new File(s.root,s.base+".pdf");
         List<String> maps=RasterPdf.maps(master);
         assertEquals(List.of("RSRP","RSRQ","RSSNR","DOWN","UP","MIN","ALE"),maps);
+        try(OutputStream out=new FileOutputStream("build/heat-mos-"+Build.VERSION.SDK_INT+".pdf")){
+            RasterPdf.export(master,out,Set.of("RSRP","DOWN","RSSNR"),true);
+        }
         File compact=new File("build/compact-"+Build.VERSION.SDK_INT+".pdf");
         try(OutputStream out=new FileOutputStream(compact)){
             RasterPdf.export(master,out,Set.of("RSRP","RSSNR"));
@@ -855,7 +1008,7 @@ public class TerrainTest {
             }
             boolean hit=i==27;
             if(i>=2)w.sound(new Walk.Sound(t,id,hit?1:0,hit?180:0,hit?"7.3":"0.0",hit?"47":"9",hit?"9.6":"0.2"));
-            s.sum+=p;s.worst=Math.min(s.worst,p);s.fresh++;if(p>=-105)s.good++;
+            s.recordPower(p);
         }
         assertEquals(4,w.activeChanges);assertEquals(1,w.returns);assertEquals(1,w.alerts.size());
         assertEquals(180,w.duration);assertTrue(w.changes.get(2).audio);
