@@ -195,26 +195,68 @@ final class PlanReport {
         }
     }
 
+    static final class NeighborRow {
+        final SitePoint.Cell cell;
+        final String power;
+        final double gap;
+        NeighborRow(Card card,SitePoint.Cell cell,String reference){
+            this.cell=cell;
+            power=cell.p();
+            SitePoint.Cell service=card.cell;
+            if(service==null)gap=Double.NaN;
+            else if(card.manual)gap=NeighborSignal.live(service.first,cell.first,card.site.start);
+            else gap=NeighborSignal.difference(service.first,reference,cell.first,power);
+        }
+    }
+
+    static List<NeighborRow> neighborRows(Card card){
+        List<NeighborRow> rows=new ArrayList<>();
+        String reference=card.cell==null?"":card.cell.p();
+        for(SitePoint.Cell n:card.site.neighbors())rows.add(new NeighborRow(card,n,reference));
+        // Prioritise stronger medians in the three available rows. Keep the
+        // existing peak-power order for the remaining neighbours and ties.
+        rows.sort(Comparator.comparingDouble(r->r.gap>0?-r.gap:0));
+        return rows;
+    }
+
     static void radio(Canvas c,Card card,int y){
         SitePoint a=card.site;
         SitePoint.Cell m=card.cell;
+        List<NeighborRow> neighbors=neighborRows(card);
+        int highlightedCount=0;
+        for(NeighborRow row:neighbors)if(NeighborSignal.highlighted(row.gap))highlightedCount++;
         c.drawText("CELLULES LTE",45,y+40,tag);
+        if(highlightedCount>3)c.drawText(highlightedCount+" à +"+NeighborSignal.HIGHLIGHT_DB+" dB ou plus",116,y+40,paint(NeighborSignal.INK,9,true));
         c.drawText(m==null?"":a.serving.isEmpty()?"Au toucher":"Niveaux médians",195,y+40,sub);
-        int[] cols={51,83,135,182,231};
+        int[] cols={41,67,113,154,192,231};
         c.drawRect(42,y+46,280,y+62,paint(PALE,1,false));
-        row(c,45,y+57,cols,sub,"Rôle","PCI","EARFCN","RSRP","RSRQ");
+        row(c,45,y+57,cols,sub,"Rôle","PCI","EARFCN","RSRP","RSRQ","Écart");
         if(m!=null){
             c.drawRect(42,y+62,280,y+78,paint(0xffddf4ee,1,false));
             row(c,45,y+73,cols,tag,"Service",m.first.pci,m.first.freq,m.p(),m.q());
             String info=show(m.first.band)+"   ·   ECI "+show(m.first.eci)+"   ·   RSSNR "+val(m.s()," dB");
             c.drawText(clip(sub,info,234),45,y+137,sub);
         }else c.drawText("Cellule de service indisponible",45,y+73,sub);
-        List<SitePoint.Cell> neighbors=a.neighbors();
         if(neighbors.isEmpty())c.drawText("Aucune voisine publiée",45,y+93,sub);
         for(int i=0;i<Math.min(3,neighbors.size());i++){
-            SitePoint.Cell n=neighbors.get(i);
-            row(c,45,y+89+16*i,cols,normal,"Voisine",n.first.pci,n.first.freq,n.p(),n.q());
+            NeighborRow r=neighbors.get(i);
+            SitePoint.Cell n=r.cell;
+            int top=y+78+16*i;
+            boolean highlighted=NeighborSignal.highlighted(r.gap);
+            if(highlighted)c.drawRect(42,top,280,top+16,paint(NeighborSignal.HIGHLIGHT,1,false));
+            row(c,45,top+11,cols,highlighted?paint(NeighborSignal.INK,10,true):normal,
+                "Voisine",n.first.pci,n.first.freq,r.power,n.q(),NeighborSignal.label(r.gap));
         }
+    }
+    static void peak(Canvas c,Survey s,int top){
+        NeighborSignal.Peak p=s.neighborPeak;
+        boolean highlighted=NeighborSignal.highlighted(p.gap);
+        c.drawRoundRect(36,top,559,top+39,5,5,paint(highlighted?NeighborSignal.HIGHLIGHT:PALE,1,false));
+        String title="Écart RSRP instantané maximal    "+NeighborSignal.label(p.gap)+" dB     ·     "+fmt(p.observedAt-s.start);
+        c.drawText(title,46,top+15,highlighted?paint(NeighborSignal.INK,11,true):dark);
+        String info="Voisine   "+p.neighbor.label()+"    "+Walk.power(p.neighbor)+
+            "       ·       Service   "+p.service.label()+"    "+Walk.power(p.service);
+        c.drawText(info,46,top+30,normal);
     }
     static void network(Canvas c,Run r,int y){
         c.drawText("RÉSEAU",299,y+40,tag);
@@ -312,8 +354,14 @@ final class PlanReport {
         for(int start=0;start<cards.size();start+=PER_PAGE){
             Canvas c=doc.page();
             frame(c,survey,"Mesures par point");
-            for(int i=0;i<PER_PAGE&&start+i<cards.size();i++)detail(c,cards.get(start+i),108+i*164);
-            c.drawText("RSRP en dBm   ·   RSRQ en dB   ·   TCP et UDP reçus en Mbit/s   ·   Gigue UDP en ms   ·   Pertes UDP en %",36,770,sub);
+            boolean hasNeighbors=false;
+            for(int i=0;i<PER_PAGE&&start+i<cards.size();i++){
+                Card card=cards.get(start+i);
+                if(card.site!=null&&!card.site.nearby.isEmpty())hasNeighbors=true;
+                detail(c,card,108+i*162);
+            }
+            if(hasNeighbors)c.drawText("Écart en dB = RSRP de la voisine − RSRP de la cellule de service. Surlignage à partir de +"+NeighborSignal.HIGHLIGHT_DB+" dB.",36,764,sub);
+            c.drawText("RSRP en dBm   ·   RSRQ en dB   ·   TCP et UDP reçus en Mbit/s   ·   Gigue UDP en ms   ·   Pertes UDP en %",36,hasNeighbors?777:770,sub);
             doc.finishPage();
         }
     }

@@ -2,6 +2,14 @@
 
 Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Depuis la V2.8.0, l’icône porte le nom **QualiSignal**. Le paquet Android reste `fr.weaccess.terrain`. Installer la version signée par-dessus la précédente pour conserver les sessions et le coffre local.
 
+## V2.11.0 · Comparaison des cellules voisines
+
+Dans **Radio**, la colonne **Écart** indique le RSRP de chaque voisine moins celui de la cellule de service. Dans l’application et le PDF, le surlignage jaune commence à **+5 dB inclus**. Pour une servante à −103 dBm, une voisine à −98 dBm est surlignée (+5 dB). À −99 dBm, l’écart de +4 dB reste visible sans surlignage. Les pastilles conservent les couleurs des seuils radio.
+
+La comparaison en direct et au toucher exige deux mesures valides de cinq secondes au plus, espacées de deux secondes au maximum. Un tiret indique que la comparaison est indisponible. Le surlignage concerne uniquement la puissance reçue. Les critères des alertes de mobilité en marche restent inchangés.
+
+La synthèse du PDF indique le plus grand écart instantané positif observé pendant la session, avec l’heure relative et les deux cellules, même sans plan. Les fiches comparent les **RSRP médians** de chaque point ou les valeurs au toucher pour un repère radio. Un pic bref peut donc apparaître uniquement dans la synthèse. Le PDF contenu dans le ZIP reprend ces indications.
+
 ## V2.10.0 · Niveaux de signal et cartes de chaleur
 
 ### Niveaux de signal et plans
@@ -64,18 +72,18 @@ Le workflow [QualiSignal Android](https://github.com/weaccess/QualiSignal/action
 
 Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. L’artefact signed-… conserve l’APK et son empreinte pendant un jour. Cet essai ne crée ni tag ni release.
 
-Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.10.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
+Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.11.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
 
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v2.10.0 -m "QualiSignal 2.10.0"
-git push origin refs/tags/v2.10.0
+git tag -a v2.11.0 -m "QualiSignal 2.11.0"
+git push origin refs/tags/v2.11.0
 ```
 
 Le commit doit appartenir à `main`. Le workflow vérifie le numéro, exécute les tests, compile, signe, vérifie le certificat puis crée une nouvelle release avec l’APK, son fichier SHA-256 et les notes de version. Une release existante est conservée. Le tag doit être créé par un utilisateur autorisé, sans utiliser le jeton automatique d’un autre workflow.
 
-Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.10.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
+Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.11.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
 
 La signature nécessite les deux secrets d’environnement `ANDROID_KEYSTORE_B64` et `ANDROID_KEYSTORE_PASSWORD` dans `android-signing`. Réserver cet environnement à la branche `main` et aux tags `v*.*.*`. Les modifications du workflow et les droits de création de tags doivent rester sous le contrôle des mainteneurs de confiance. Ne jamais déposer de clé privée, de mot de passe ou d’identifiants Rainbow dans Git. Conserver une sauvegarde indépendante du fichier de signature et de son mot de passe.
 
@@ -201,7 +209,9 @@ Le MOS descendant est disponible directement sur le mobile. Chaque station mesur
 
 Les observations s’étendent du lancement au raccrochage, sonnerie comprise. Un relevé n’est compté qu’une fois par horodatage et par cellule. Les observations antérieures au point ou vieilles de plus de cinq secondes sont écartées. Si aucune mesure servante exploitable n’est publiée pendant l’appel, la valeur récente au toucher, lorsqu’elle existe, est distinguée dans les fiches et le CSV.
 
-La cellule principale est celle qui totalise le plus de relevés distincts. En cas d’égalité, la première observée est retenue. Les médianes de RSRP, RSRQ et RSSNR sont calculées séparément sur les valeurs disponibles de chaque cellule. Le RSSNR est exprimé en dB, avec conversion des dixièmes de dB pour Android 10. Les voisines LTE sont regroupées par fréquence EARFCN et PCI. Les trois plus fortes en RSRP maximal sont présentées dans le PDF avec leur RSRP médian. Le CSV les détaille toutes. Leur absence peut venir du modem ou des permissions. Un changement de PCI doit être vérifié avec les traces réseau.
+La cellule principale est celle qui totalise le plus de relevés distincts. En cas d’égalité, la première observée est retenue. Les médianes de RSRP, RSRQ et RSSNR sont calculées séparément sur les valeurs disponibles de chaque cellule. Le RSSNR est exprimé en dB, avec conversion des dixièmes de dB pour Android 10. Les voisines LTE sont regroupées par fréquence EARFCN et PCI.
+
+La fiche PDF affiche jusqu’à trois voisines. Les écarts positifs avec la cellule principale passent en premier, du plus grand au plus petit. Si plus de trois voisines atteignent le seuil de +5 dB, la fiche précise combien l’atteignent. Les places restantes sont attribuées par RSRP maximal décroissant. Le CSV les détaille toutes. Leur absence peut venir du modem ou des permissions. Un changement de PCI doit être vérifié avec les traces réseau.
 
 Les repères correspondent aux points effectivement testés. Seule l’option **Carte de chaleur** ajoute une estimation entre les positions proches. Un score absent et un score faible ont des significations différentes. Toujours examiner le nombre de phrases et les échecs. Un appel de test sur plan concerne le trajet Rainbow direct. Depuis la V2.7 le trajet PBX dispose de son propre test de production.
 

@@ -17,7 +17,7 @@ final class FieldUi {
     final PointUi points;
     static final int[] TAB_ORDER={1,2,0,4,3};
     LinearLayout neighborTable;
-    TextView noNeighbors;
+    TextView noNeighbors,neighborHint;
     final String[] icons={"radio","voice","plan","report","net"};
     TextView action,settings;
     LinearLayout dock,top,nav;
@@ -63,7 +63,7 @@ final class FieldUi {
         a.root.addView(nav);
     }
     void prepare(int page){
-        neighborTable=null;noNeighbors=null;
+        neighborTable=null;noNeighbors=neighborHint=null;
         gauge=null;action=null;activated=-1;dock.removeAllViews();dock.setVisibility(View.GONE);
         a.scroll.setPadding(dp(13),dp(10),dp(13),dp(14));a.scroll.setBackgroundColor(BG);
         for(int i=0;i<5;i++){
@@ -126,10 +126,12 @@ final class FieldUi {
         a.card("Cellules voisines");
         noNeighbors=a.txt("Aucune voisine publiée",13,DIM,false);
         a.add(noNeighbors,8);
+        neighborHint=a.txt("Écart RSRP avec la servante · Surligné dès +"+NeighborSignal.HIGHLIGHT_DB+" dB",12,DIM,false);
+        a.add(neighborHint,4);
         neighborTable=a.col();
-        a.add(neighborTable,10);
+        a.add(neighborTable,7);
         LinearLayout header=neighborRow(true);
-        String[] labels={"PCI","EARFCN","RSRP\ndBm","RSRQ\ndB"};
+        String[] labels={"PCI","EARFCN","RSRP\ndBm","RSRQ\ndB","Écart\ndB"};
         for(int i=0;i<labels.length;i++)((TextView)header.getChildAt(i)).setText(labels[i]);
     }
 
@@ -138,12 +140,12 @@ final class FieldUi {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0,dp(7),0,dp(7));
         if(header)row.setBackground(a.bg(SOFT,8));
-        else if(neighborTable.getChildCount()%2==0)row.setBackgroundColor(BG);
-        for(int i=0;i<4;i++){
-            TextView value=a.txt("",header?12:14,header?MINT:FG,header||i==0);
+        float[] weights={.72f,1.22f,1.17f,1.05f,.84f};
+        for(int i=0;i<weights.length;i++){
+            TextView value=a.txt("",header?12:14,header?MINT:FG,header||i==0||i==4);
             value.setGravity(Gravity.CENTER);
             value.setFontFeatureSettings("tnum");
-            row.addView(value,new LinearLayout.LayoutParams(0,-2,i==0?0.7f:i==1?1.3f:1f));
+            row.addView(value,new LinearLayout.LayoutParams(0,-2,weights[i]));
         }
         neighborTable.addView(row);
         return row;
@@ -151,7 +153,10 @@ final class FieldUi {
 
     void refreshNeighbors(){
         var cells=a.radio.cells;
+        long now=Voice.now();
+        SitePoint.Reading service=a.radio.reading();
         noNeighbors.setVisibility(cells.isEmpty()?View.VISIBLE:View.GONE);
+        neighborHint.setVisibility(cells.isEmpty()?View.GONE:View.VISIBLE);
         neighborTable.setVisibility(cells.isEmpty()?View.GONE:View.VISIBLE);
         int required=1+cells.size();
         int extra=neighborTable.getChildCount()-required;
@@ -160,12 +165,16 @@ final class FieldUi {
             SitePoint.Reading cell=cells.get(i);
             LinearLayout row=(LinearLayout)neighborTable.getChildAt(i+1);
             if(row==null)row=neighborRow(false);
-            String[] values={cell.pci,cell.freq,cell.p,cell.q};
+            double gap=NeighborSignal.live(service,cell,now);
+            boolean highlighted=NeighborSignal.highlighted(gap);
+            row.setBackgroundColor(highlighted?NeighborSignal.HIGHLIGHT:i%2==0?CARD:BG);
+            String[] values={cell.pci,cell.freq,cell.p,cell.q,NeighborSignal.label(gap)};
             for(int j=0;j<values.length;j++){
                 TextView view=(TextView)row.getChildAt(j);
                 String value=a.val(values[j]);
                 if(!value.contentEquals(view.getText()))view.setText(value);
-                if(j>=2)signal(view,j==2?a.levels.rsrp:a.levels.get(RSRQ),cell.valid(Voice.now())?values[j]:"");
+                if(j==2||j==3)signal(view,j==2?a.levels.rsrp:a.levels.get(RSRQ),cell.valid(now)?values[j]:"");
+                if(j==4)view.setTextColor(highlighted?NeighborSignal.INK:DIM);
             }
         }
     }

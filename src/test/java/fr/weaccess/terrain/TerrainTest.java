@@ -263,6 +263,100 @@ public class TerrainTest {
         int f=pci%2==0?38200:37900;
         return new SitePoint.Reading(""+pci,""+f,""+(120000+pci),"00101","17","B38",""+dbm,""+(dbm < -105?-15:-9),""+Math.max(-8,dbm+107),time);
     }
+    static List<SitePoint.Reading> neighborReadings(long now){
+        return List.of(
+            new SitePoint.Reading("207","37900","","","","B38","-96","-11","",now),
+            new SitePoint.Reading("503","262143","","","","LTE","-98","-17","",now),
+            new SitePoint.Reading("202","38200","","","","LTE","-99","-12","",now),
+            new SitePoint.Reading("200","37900","","","","B38","-103","-9","",now),
+            new SitePoint.Reading("208","37900","","","","B38","-117","-20","",now),
+            new SitePoint.Reading("204","38200","","","","B38","","-14","",now));
+    }
+
+    @Test public void neighborGapsExcludeOldMissingAndDuplicateReadings(){
+        var serving=lte(205,-103,6000);
+        assertEquals(7,NeighborSignal.live(serving,lte(207,-96,6000),11000),0);
+        assertTrue(Double.isNaN(NeighborSignal.live(serving,lte(207,-96,6000),11001)));
+        assertTrue(Double.isNaN(NeighborSignal.live(serving,lte(207,-96,3999),6000)));
+        assertTrue(Double.isNaN(NeighborSignal.live(serving,lte(207,-96,6001),6000)));
+        assertTrue(Double.isNaN(NeighborSignal.live(serving,lte(207,-96,999),6000)));
+        assertTrue(Double.isNaN(NeighborSignal.live(serving,lte(205,-96,6000),6000)));
+        assertTrue(Double.isNaN(NeighborSignal.live(serving,lte(207,0,6000),6000)));
+        assertEquals("—",NeighborSignal.label(Double.NaN));
+        assertEquals("+0.5",NeighborSignal.label(.5));
+    }
+
+    @Test public void neighborSummaryKeepsSmallGapsNeutralAndHighlightsFromFiveDb(){
+        var app=RuntimeEnvironment.getApplication();
+        Survey s=new Survey(app);
+        Radio r=new Radio(app);
+        r.pci="205";r.rsrp="-103";r.measured=1000;
+        Bitmap page=Bitmap.createBitmap(595,50,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(page);
+        for(int gap:new int[]{1,4,5,7}){
+            r.cells.clear();
+            r.cells.add(lte(207,-103+gap,1000));
+            s.neighborPeak.observe(r,1000);
+            assertEquals(gap,s.neighborPeak.gap,0);
+            PlanReport.peak(canvas,s,0);
+            assertEquals(gap>=5?NeighborSignal.HIGHLIGHT:PlanReport.PALE,page.getPixel(40,20));
+        }
+        page.recycle();
+    }
+
+    @Test public void neighborReportUsesMediansBeforePeaksAndKeepsLiveMaximum()throws Exception{
+        var app=RuntimeEnvironment.getApplication();
+        Survey s=new Survey(app);
+        s.begin("SIMULATION / Comparaison des cellules LTE");
+        s.when="Site fictif   ·   Bâtiment 01";
+        Radio r=new Radio(app);
+        Voice v=new Voice(m->{});
+        r.pci="205";r.freq="37900";r.ci="120205";r.plmn="00101";r.band="B38";
+        r.key="205";r.route="Mobile";r.rsrq="-13";r.snr="7";
+        int[][] levels={{-103,-96},{-90,-90,-103,-111},{-112,-97,-100,-103,-104}};
+        for(int i=0;i<levels.length;i++){
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(20,TimeUnit.SECONDS);
+            r.measured=Voice.now();r.rsrp=""+levels[i][0];r.cells.clear();
+            if(i==0)r.cells.addAll(neighborReadings(r.measured));
+            else for(int j=1;j<levels[i].length;j++)r.cells.add(lte(206+j,levels[i][j],r.measured));
+            s.sample(r,v,null);
+            var p=s.point(.15f+.21f*i,.3f,r);
+            var rows=PlanReport.neighborRows(new PlanReport.Card(p,true));
+            assertEquals(levels[i][1]-levels[i][0],rows.get(0).gap,0);
+            if(i==2)assertEquals(4,rows.size());
+        }
+        assertEquals(15,s.neighborPeak.gap,0);
+        assertEquals("207",s.neighborPeak.neighbor.pci);
+        r.rsrp="-99";s.sample(r,v,null);
+        assertEquals("-112",s.neighborPeak.service.p);
+        assertTrue(s.walk.alerts.isEmpty());
+        SitePoint p=new SitePoint(4,.8f,.3f,"000000000004","00:01:20",1000);
+        for(int k=0;k<2;k++){
+            long t=1000+1000*k;
+            p.observe(lte(205,-100-k,t),List.of(lte(207,k==0?-80:-112,t),lte(208,k==0?-81:-123,t),
+                lte(209,k==0?-83:-125,t),lte(210,-95-k,t)),t,"Mobile");
+        }
+        p.end(2100,false);
+        assertEquals("207",p.neighbors().get(0).first.pci);
+        var card=new PlanReport.Card(p,false);
+        var rows=PlanReport.neighborRows(card);
+        assertEquals("210",rows.get(0).cell.first.pci);
+        assertEquals(5,rows.get(0).gap,0);
+        assertEquals(4.5,rows.get(1).gap,0);
+        assertEquals(-1.5,rows.get(2).gap,0);
+        Bitmap page=Bitmap.createBitmap(595,200,Bitmap.Config.ARGB_8888);
+        PlanReport.radio(new Canvas(page),card,0);
+        assertEquals(NeighborSignal.HIGHLIGHT,page.getPixel(43,85));
+        assertNotEquals(NeighborSignal.HIGHLIGHT,page.getPixel(43,101));
+        page.recycle();
+        s.sites.add(p);s.points.add(p.pin);
+        for(int i=1;i<=3;i++)s.net.echo("192.0.2."+i,10+i,null,"","00:00:30","Repos","Mobile","");
+        s.finish();s.elapsed=100000;s.pdf(null);
+        File pdf=new File(s.root,s.base+".pdf");
+        try(var out=new FileOutputStream("build/neighbors-"+Build.VERSION.SDK_INT+".pdf")){
+            RasterPdf.export(pdf,out,Set.of());
+        }
+    }
     @Test public void planOnlyOnDemand(){
         Voice v=new Voice(m->{});
         v.ready=v.foreground=v.measuring=true;

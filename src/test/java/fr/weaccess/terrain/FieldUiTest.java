@@ -173,6 +173,49 @@ public class FieldUiTest {
         assertEquals(View.GONE,table.getVisibility());
         assertEquals(View.VISIBLE,a.ui.noNeighbors.getVisibility());
     }
+    @Test public void neighborGapsFollowCurrentServiceAndClearOnRefresh()throws Exception{
+        Shadows.shadowOf(a.getApplication()).grantPermissions("android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.ACCESS_FINE_LOCATION","android.permission.READ_PHONE_STATE");
+        a.show(0);
+        Radio r=a.radio;
+        r.status="Simulation";r.route="Mobile";r.band="B38";r.pci="205";r.freq="37900";
+        r.ci="120205";r.plmn="00101";r.tac="17";r.rsrp="-103";r.rsrq="-13";r.snr="7";
+        r.rssi="-76";r.ta="1";r.cqi="10";r.dataId=1;
+        for(int i=0;i<120;i++)a.survey.graph.add(-103+(int)(5*Math.sin(i*.12)+2*Math.cos(i*.5)));
+        long now=r.measured=Voice.now();
+        r.cells.addAll(TerrainTest.neighborReadings(now));
+        a.refresh();
+        render("voisines-ecart",384,970);
+        render("voisines-compact",320,970);
+        var table=a.ui.neighborTable;
+        String[] gaps={"+7","+5","+4","0","-14","—"};
+        for(int i=0;i<gaps.length;i++){
+            LinearLayout row=(LinearLayout)table.getChildAt(i+1);
+            assertEquals(gaps[i],((TextView)row.getChildAt(4)).getText().toString());
+            assertEquals(i<2,((android.graphics.drawable.ColorDrawable)row.getBackground()).getColor()==NeighborSignal.HIGHLIGHT);
+            assertEquals(i<2?NeighborSignal.INK:MainActivity.DIM,((TextView)row.getChildAt(4)).getCurrentTextColor());
+            for(int j=0;j<5;j++)assertEquals(1,((TextView)row.getChildAt(j)).getLineCount());
+        }
+        LinearLayout first=(LinearLayout)table.getChildAt(1);
+        TextView gap=(TextView)first.getChildAt(4);
+        assertEquals(SignalLevels.YELLOW,first.getChildAt(2).getTag());
+        r.rsrp="-100";a.refresh();
+        assertEquals("+4",gap.getText().toString());
+        assertEquals(MainActivity.CARD,((android.graphics.drawable.ColorDrawable)first.getBackground()).getColor());
+        r.rsrp="-101";a.refresh();
+        assertEquals("+5",gap.getText().toString());
+        assertEquals(NeighborSignal.HIGHLIGHT,((android.graphics.drawable.ColorDrawable)first.getBackground()).getColor());
+        r.rsrp="-90";a.refresh();
+        assertEquals("-6",gap.getText().toString());
+        assertEquals(MainActivity.CARD,((android.graphics.drawable.ColorDrawable)first.getBackground()).getColor());
+        r.rsrp="-105";a.refresh();
+        assertEquals("+9",gap.getText().toString());
+        r.measured=now-5001;a.refresh();
+        assertEquals("—",gap.getText().toString());
+        assertEquals(MainActivity.CARD,((android.graphics.drawable.ColorDrawable)first.getBackground()).getColor());
+        r.measured=now;r.rsrp="";a.refresh();
+        assertEquals("—",gap.getText().toString());
+    }
     @Test public void gaugeIsHomeAndHasNoFakeScores()throws Exception{
         assertEquals(1,a.page);assertTrue(a.nav[1].isSelected());
         assertEquals("",a.ui.gauge.score);

@@ -11,6 +11,7 @@ import java.time.format.DateTimeFormatter;
 final class Survey {
     static final int PAPER=0xffffffff,INK=0xff0d1d30,MINT=0xff57e5bb,GRAY=0xff486175,TEAL=0xff006857;
     final Walk walk=new Walk();
+    final NeighborSignal.Peak neighborPeak=new NeighborSignal.Peak();
     final BenchLog net=new BenchLog();
     final File root;
     final ArrayList<String> logs=new ArrayList<>();
@@ -155,6 +156,7 @@ final class Survey {
         int strength=valid?Integer.parseInt(r.rsrp):0;
         graph.add(strength);if(graph.size()>120)graph.removeFirst();
         if(!running())return;
+        neighborPeak.observe(r,Voice.now());
         long age=v.lastRaw==0?-1:Voice.now()-v.lastRaw;
         boolean raw=v.active&&age>=0&&age<2500;
         String[] data={r.route,""+r.dataId,r.plmn,r.tac,r.ci,r.pci,r.freq,r.band,r.rsrp,r.rsrq,r.snr,r.age()<0?"":""+r.age(),r.neighbors,v.state,v.inCall?v.environment().label+" · "+v.path:"",
@@ -255,14 +257,17 @@ final class Survey {
                 }
                 summary.drawText("Le ping de session inclut les phases de débit.",36,584,PlanReport.small);
             }
-            summary.drawText("Interprétation",36,615,paint(INK,16,true));
+            boolean peak=neighborPeak.gap>0;
+            if(peak)PlanReport.peak(summary,this,net.continuous.isEmpty()?478:595);
+            boolean compact=peak&&!net.continuous.isEmpty();
+            summary.drawText("Interprétation",36,compact?656:615,paint(INK,16,true));
             String[] notes={"Le MOS ALE est une estimation réseau cumulée par appel. ViSQOL est calculé séparément.",
                 "Le signal est compté une fois par horodatage radio, avec une ancienneté maximale de 5 s.",
                 "Un changement de cellule doit être confirmé dans les traces réseau pour établir un handover.",
                 "Les maxima par intervalle utilisent les écarts entre compteurs WebRTC successifs.",
                 "Un tiret indique une valeur indisponible. Le CSV fournit les horodatages UTC et le détail.",
                 "Une position GPS peut être ancienne. Consulter son âge et sa précision dans le CSV."};
-            for(int n=0;n<notes.length;n++)summary.drawText(notes[n],36,644+n*19,PlanReport.small);
+            for(int n=0;n<notes.length;n++)summary.drawText(notes[n],36,compact?675+n*16:644+n*19,PlanReport.small);
             if(walk.enabled){
                 String mobility="Marche    ·    "+walk.changes.size()+" transitions    ·    "+walk.activeChanges+
                     " en appel    ·    "+walk.returns+" retours rapides    ·    "+walk.breaks+" ruptures de suivi";

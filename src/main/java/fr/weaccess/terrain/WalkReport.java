@@ -153,8 +153,8 @@ final class WalkReport {
             c.drawText("Écart d’au moins 6 dB pendant 5 s ou plus, avec trois mesures distinctes au minimum.",36,124,small);
             for(int j=0;j<12&&j+i<w.alerts.size();j++){
                 Alert h=w.alerts.get(j+i);int y=158+j*46;
-                c.drawRect(36,y-16,559,y+25,paint(PALE,1,false));
-                c.drawText(ms(h.source.time-w.start)+"   ·   "+h.title(),46,y,dark);
+                c.drawRect(36,y-16,559,y+25,paint(NeighborSignal.HIGHLIGHT,1,false));
+                c.drawText(ms(h.source.time-w.start)+"   ·   "+h.title(),46,y,paint(NeighborSignal.INK,11,true));
                 c.drawText("Servante   "+power(h.source)+"    ·    Voisine   "+power(h.neighbor)+"    ·    Durée observée   "+Voice.num((h.neighbor.time-h.since)/1000d,1)+" s",46,y+17,normal);
             }
             c.drawText("Ces observations invitent à vérifier la mobilité, les priorités et les traces du réseau.",36,743,small);doc.finishPage();
