@@ -93,7 +93,7 @@ public class MainActivity extends ComponentActivity {
             }
         });
         prefs=getSharedPreferences("terrain",MODE_PRIVATE);
-        survey=new Survey(this);radio=new Radio(this);voice=new Voice(this::event);bench=new Bench(this);walking=new WalkUi(this);
+        survey=new Survey(this);radio=new Radio(this);voice=new Voice(this::voiceEvent,()->survey.voiceStarted());bench=new Bench(this);walking=new WalkUi(this);
         levels=survey.levels;
         lm=getSystemService(LocationManager.class);
         root=col();root.setBackgroundColor(CARD);
@@ -320,11 +320,11 @@ public class MainActivity extends ComponentActivity {
         }else{
             set("planStats",loadingScores?"Lecture du ZIP…":s.mapSummary());
             set("res",deletingReports?"Suppression en cours…":s.name.isEmpty()?"Aucune session":s.name);set("incidents",""+s.markers);
-            set("summary",s.coverageLabel()+"    "+s.coverage()+"     /     MOS ALE    "+val(Voice.num(s.lastScore,2))+(reporting?"\nGénération du PDF…":""));
+            set("summary",s.coverageLabel()+"    "+s.coverage()+(s.hasVoice()?"     /     MOS ALE    "+val(Voice.num(s.lastScore,2)):"")+(reporting?"\nGénération du PDF…":""));
             set("events",s.logs.isEmpty()?"Aucun événement":String.join("\n\n",s.logs));
         }
     }
-    void event(String msg){survey.event(msg);if(!survey.running())toast(msg);}
+    void voiceEvent(String msg){survey.voiceEvent(msg);if(!survey.running())toast(msg);}
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     void startStop(){
         if(deletionInProgress())return;
@@ -351,7 +351,7 @@ public class MainActivity extends ComponentActivity {
                 if(!voice.inCall&&!voice.attempt&&!voice.trial.engaged&&!voice.trial.armed){
                     voice.reset();voice.trial.total=0;voice.trial.dialed=0;
                 }
-                if(walking.mode)walking.enable();voice.measuring=true;survey.event("Serveur sélectionné · "+voice.environment().label);gpsUpdate();radio.read();survey.sample(radio,voice,fix);show(page);
+                if(walking.mode)walking.enable();voice.measuring=true;survey.voiceEvent("Serveur sélectionné · "+voice.environment().label);gpsUpdate();radio.read();survey.sample(radio,voice,fix);show(page);
             }catch(IOException e){survey.close();toast("Stockage indisponible");}
         }
         keep();
@@ -393,13 +393,15 @@ public class MainActivity extends ComponentActivity {
     }
     void incident(){
         if(!survey.running()){toast("Démarrer une mesure pour signaler un défaut");return;}
-        String[] items={"Audio haché entendu sur le mobile","Audio haché au poste distant","Silence sur le mobile","Silence au poste distant","Appel coupé","Perte de couverture","Retour en couverture","Note libre"};
-        new AlertDialog.Builder(this).setTitle("Marquer un événement").setItems(items,(d,k)->{
-            if(k==7){EditText note=input("Décrire le défaut","",false);new AlertDialog.Builder(this).setTitle("Note terrain").setView(note).setPositiveButton("Ajouter",(dlg,w)->{if(!str(note).isEmpty())flag(str(note));}).show();}
-            else flag(items[k]);
+        List<String> audio=Arrays.asList("Audio haché entendu sur le mobile","Audio haché au poste distant","Silence sur le mobile","Silence au poste distant","Appel coupé");
+        List<String> items=new ArrayList<>(audio);
+        items.addAll(Arrays.asList("Perte de couverture","Retour en couverture","Note libre"));
+        new AlertDialog.Builder(this).setTitle("Marquer un événement").setItems(items.toArray(new String[0]),(d,k)->{
+            if(k==items.size()-1){EditText note=input("Décrire le défaut","",false);new AlertDialog.Builder(this).setTitle("Note terrain").setView(note).setPositiveButton("Ajouter",(dlg,w)->{if(!str(note).isEmpty())flag(str(note));}).show();}
+            else {survey.flag(items.get(k),k<audio.size());refresh();}
         }).show();
     }
-    void flag(String s){if(survey.running()){survey.markers++;event("Signalé · "+s);refresh();}}
+    void flag(String s){survey.flag(s,false);refresh();}
     void gpsUpdate(){
         if(lm==null)return;
         try{lm.removeUpdates(locations);fix=null;
@@ -484,8 +486,8 @@ public class MainActivity extends ComponentActivity {
             if(stopPending)return;
             radio.read();survey.sample(radio,voice,fix);
             if(!survey.running())return;
-            survey.point(x,y,radio);
-            survey.walk.mark(Voice.now(),survey.points.get(survey.points.size()-1),radio.reading(),survey.walk.media(voice));
+            SitePoint point=survey.point(x,y,radio);
+            survey.walk.mark(point,survey.walk.media(voice));
             plan.invalidate();refresh();return;
         }
         if(bench.run!=null){toast("Test réseau en cours · attendre ou annuler dans Réseau");return;}
@@ -607,7 +609,7 @@ public class MainActivity extends ComponentActivity {
                 if(voice.trial.armed)voice.relay.status=send.isChecked()?"Retour MOS ↑ activé · Rainbow":"Retour automatique désactivé · ZIP";
                 if(voice.trial.armed&&onPlan){
                     voice.trial.onPlan=true;stationTarget=str(peer);selectLayer(Plot.DOWN);
-                    event("Mode plan · un appel par point");
+                    survey.voiceEvent("Mode plan · un appel par point");
                 }
                 code.setText("");dlg.dismiss();refresh();
             }catch(NumberFormatException e){toast("Vérifier le nombre, la limite et le repos");}
@@ -937,7 +939,7 @@ public class MainActivity extends ComponentActivity {
         if(!survey.running()||!t.echo||t.engaged||t.key.isEmpty()||t.key.equals(lastEcho)||LocalScore.jobs.get()!=0)return;
         if(!new File(survey.directory(),t.key+"_echo.scores").isFile())return;
         EchoMetrics m=new EchoMetrics();m.echo=true;m.read(survey.directory(),t.key);
-        lastEcho=t.key;survey.event("Écho "+t.key+" · ViSQOL aller-retour "+val(m.round)+" · "+m.reason);
+        lastEcho=t.key;survey.voiceEvent("Écho "+t.key+" · ViSQOL aller-retour "+val(m.round)+" · "+m.reason);
     }
     final Runnable tick=new Runnable(){
         public void run(){

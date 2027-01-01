@@ -54,7 +54,10 @@ final class Walk {
     static boolean identifiable(Reading a){return !a.eci.isEmpty()||(!a.freq.isEmpty()&&!a.pci.isEmpty());}
     static final class Mark {
         final long time;final float[] pin;final String call;final Reading cell;
-        Mark(long t,float[] p,String id,Reading r){time=t;pin=p;call=id;cell=r;}
+        final SitePoint point;
+        Mark(long t,float[] p,String id,Reading r,SitePoint point){
+            time=t;pin=p;call=id;cell=r;this.point=point;
+        }
     }
     static final class Pair {
         final Reading from,to;int count,active,returns,audio;
@@ -131,7 +134,13 @@ final class Walk {
         l.up=data.clone();l.source=source;return true;
     }
     void mark(long now,float[] pin,Reading r,String call){
-        marks.add(new Mark(now,pin,call,r.valid(now)?r:null));
+        mark(new Mark(now,pin,call,r.valid(now)?r:null,null));
+    }
+    void mark(SitePoint point,String call){
+        mark(new Mark(point.start,point.pin,call,point.spot,point));
+    }
+    private void mark(Mark mark){
+        marks.add(mark);
         for(Change c:changes)if(c.position==null)locate(c);
     }
     void locate(Change c){

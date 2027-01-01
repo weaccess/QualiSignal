@@ -61,9 +61,11 @@ final class WalkReport {
         return r;
     }
     static int groups(int n,int per){return (n+per-1)/per;}
-    static int pages(Walk w){
+    static int perPage(Survey s){return s.hasVoice()?6:8;}
+    static int pages(Survey s){
+        Walk w=s.walk;
         if(!w.enabled)return 0;
-        return 1+groups(w.changes.size(),6)+groups(w.matrix.size(),18)+groups(w.calls.size(),16)+groups(w.alerts.size(),12);
+        return 1+groups(w.changes.size(),perPage(s))+groups(w.matrix.size(),18)+groups(w.calls.size(),16)+groups(w.alerts.size(),12);
     }
     static void line(Canvas c,String[] labels,int[] pos,int y,int index){
         boolean head=index<0;
@@ -74,11 +76,12 @@ final class WalkReport {
             c.drawText(clip(p,labels[i],width),pos[i],y+1,p);
         }
     }
-    static void overview(RasterPdf doc,Survey s,Bitmap img)throws IOException{
+    static void overview(RasterPdf doc,Survey s,Bitmap img,SignalProfile profile)throws IOException{
         Walk w=s.walk;
         Canvas c=doc.page();frame(c,s,"Marche   /   Mobilité LTE");
-        int[] metrics={w.marks.size(),w.changes.size(),w.activeChanges,w.returns};
-        String[] titles={"Repères","Transitions","En appel","Retours rapides"};
+        boolean voice=s.hasVoice();
+        int[] metrics={w.marks.size(),w.changes.size(),voice?w.activeChanges:w.alerts.size(),w.returns};
+        String[] titles={"Repères","Transitions",voice?"En appel":"Alertes de voisinage","Retours rapides"};
         for(int i=0;i<4;i++){
             int x=36+i*132;
             c.drawRoundRect(x,116,x+126,169,6,6,paint(PALE,1,false));
@@ -89,35 +92,68 @@ final class WalkReport {
         else c.drawText("Parcours sans repères sur plan",54,220,dark);
         int[] colors={MINT,BLUE,AMBER,RED};
         String[] labels={"Repère","Transition","Retour ≤ 10 s","Coupure proche"};
-        for(int i=0;i<4;i++){int x=45+i*125;marker(c,x,510,.73f,i==0?"1":"T",colors[i],i!=0);c.drawText(labels[i],x+14,514,normal);}
+        for(int i=0;i<(voice?4:3);i++){int x=45+i*(voice?125:175);marker(c,x,510,.73f,i==0?"1":"T",colors[i],i!=0);c.drawText(labels[i],x+14,514,normal);}
         int located=0;for(Change h:w.changes)if(h.position!=null)located++;
         c.drawText("Transitions situées   "+located+" / "+w.changes.size()+"    ·    Relevés LTE   "+w.fresh+"    ·    Ruptures de suivi   "+w.breaks,36,550,dark);
-        c.drawText("Interruptions WebRTC cumulées   "+w.audio()+"    ·    Alertes de voisinage   "+w.alerts.size(),36,573,dark);
+        if(voice)c.drawText("Interruptions WebRTC cumulées   "+w.audio()+"    ·    Alertes de voisinage   "+w.alerts.size(),36,573,dark);
+        if(profile.ranked.size()>SignalProfile.SUMMARY_LIMIT){
+            zoneIndex(c,profile);
+            doc.finishPage();
+            return;
+        }
         c.drawText("Lecture du parcours",36,612,paint(INK,14,true));
         String[] guide={"La position de chaque transition est estimée entre deux appuis espacés de 60 s au maximum.",
         "L’heure correspond au premier relevé de la nouvelle cellule. La précision dépend du modem.",
-        "Une transition en appel suppose deux relevés pendant la même communication active.",
-        "Le rouge repère une interruption WebRTC dans les 2 s avant ou après la transition.",
-        "Une proximité temporelle ne prouve pas la cause. Confirmer le handover dans les traces RRC.",
+        voice?"Une transition en appel suppose deux relevés pendant la même communication active."
+            :"Un retour rapide correspond à un trajet A → B → A en 10 s maximum.",
+        voice?"Le rouge repère une interruption WebRTC dans les 2 s avant ou après la transition."
+            :"Une rupture de suivi indique une période sans relevé LTE exploitable.",
+        voice?"Une proximité temporelle ne prouve pas la cause. Confirmer le handover dans les traces RRC."
+            :"Un changement de cellule doit être confirmé dans les traces RRC pour établir un handover.",
         "Les tirets indiquent une donnée absente. Les détails horodatés sont dans le ZIP."};
         for(int i=0;i<guide.length;i++)c.drawText(guide[i],36,635+i*19,small);
         doc.finishPage();
     }
+    // Walking sessions have no fixed-point comparison pages. Use the existing
+    // mobility overview to list the weak stretches in order of severity.
+    private static void zoneIndex(Canvas c,SignalProfile profile){
+        int count=profile.ranked.size();
+        c.drawText("Zones à contrôler",36,606,paint(INK,14,true));
+        c.drawText("Repères consécutifs sous "+profile.threshold+" dBm, classés par RSRP minimal (dBm).",36,623,small);
+        int columns=Math.min(5,Math.max(2,groups(count,12)));
+        int rows=Math.min(12,groups(count,columns));
+        int width=523/columns;
+        int step=Math.min(21,150/rows);
+        for(int i=0;i<Math.min(count,columns*rows);i++){
+            SignalProfile.Zone z=profile.ranked.get(i);
+            int x=36+i/rows*width,y=638+i%rows*step;
+            if((i%rows)%2==0)c.drawRect(x,y-9,x+width-2,y+3,paint(PALE,1,false));
+            c.drawText(z.label(),x+4,y,tag);
+            String power=ReportSummary.number(profile.power(z.lowest),1);
+            c.drawText(power,x+width-8-normal.measureText(power),y,normal);
+        }
+        if(count>columns*rows)c.drawText("Les "+columns*rows+" premières zones sur "+count+" sont affichées. Tous les repères figurent dans marche.csv.",36,780,sub);
+    }
+
     static void render(RasterPdf doc,Survey s)throws IOException{
         Walk w=s.walk;
         if(!w.enabled)return;
         Canvas c;
-        for(int i=0;i<w.changes.size();i+=6){
+        boolean voice=s.hasVoice();
+        int perPage=perPage(s),step=voice?98:76;
+        for(int i=0;i<w.changes.size();i+=perPage){
             c=doc.page();frame(c,s,"Chronologie des transitions");
-            for(int j=0;j<6&&i+j<w.changes.size();j++){
-                Change h=w.changes.get(i+j);int y=115+98*j;
-                c.drawRoundRect(36,y,559,y+90,6,6,paint(PALE,1,false));marker(c,56,y+20,1,"T"+h.no,color(h),true);
+            for(int j=0;j<perPage&&i+j<w.changes.size();j++){
+                Change h=w.changes.get(i+j);int y=115+step*j;
+                c.drawRoundRect(36,y,559,y+step-7,6,6,paint(PALE,1,false));marker(c,56,y+20,1,"T"+h.no,color(h),true);
                 c.drawText(ms(h.time-w.start)+"    ·    "+kind(h.from,h.to)+"    ·    "+h.location()+(h.back?"    ·    Retour rapide":""),77,y+24,dark);
                 c.drawText("PCI / EARFCN   "+label(h.from)+"   "+power(h.from)+"     →     "+label(h.to)+"   "+power(h.to),48,y+44,tag);
-                c.drawText("Relevés espacés de "+(h.time-h.from.time)+" ms    ·    "+(h.call.isEmpty()?"Appel actif non établi sur les deux relevés":"Appel "+h.call+"   ·   "+h.route),48,y+62,normal);
-                c.drawText("Coupures "+PlanReport.show(h.count())+"     Cumul "+val(h.duration()," ms")+"     Perte max "+val(h.loss," %")+"     Gigue max "+val(h.jitter," ms")+"     Masquage "+val(h.mask," %"),48,y+79,small);
+                String detail=voice?(h.call.isEmpty()?"Appel actif non établi sur les deux relevés":"Appel "+h.call+"   ·   "+h.route)
+                    :"ECI   "+Walk.show(h.from.eci)+" → "+Walk.show(h.to.eci);
+                c.drawText("Relevés espacés de "+(h.time-h.from.time)+" ms    ·    "+detail,48,y+60,normal);
+                if(voice)c.drawText("Coupures "+PlanReport.show(h.count())+"     Cumul "+val(h.duration()," ms")+"     Perte max "+val(h.loss," %")+"     Gigue max "+val(h.jitter," ms")+"     Masquage "+val(h.mask," %"),48,y+79,small);
             }
-            c.drawText("Fenêtre audio de ±2 s. Des fenêtres proches peuvent partager une même interruption.",36,731,small);
+            if(voice)c.drawText("Fenêtre audio de ±2 s. Des fenêtres proches peuvent partager une même interruption.",36,731,small);
             c.drawText("L’intervalle entre deux mesures ne donne pas la durée du handover.",36,748,small);
             doc.finishPage();
         }
@@ -125,15 +161,17 @@ final class WalkReport {
         for(int i=0;i<pairs.size();i+=18){
             c=doc.page();frame(c,s,"Matrice des transitions observées");
             c.drawText("Source et cible indiquées par PCI / EARFCN. Une ligne par paire orientée de cellules.",36,122,small);
-            int[] pos={44,150,255,318,387,464};
-            line(c,new String[]{"Source","Cible","Total","En appel","Retours","Avec coupure"},pos,155,-1);
+            int[] pos=voice?new int[]{44,150,255,318,387,464}:new int[]{44,188,332,430};
+            line(c,voice?new String[]{"Source","Cible","Total","En appel","Retours","Avec coupure"}
+                :new String[]{"Source","Cible","Total","Retours rapides"},pos,155,-1);
             for(int j=0;j<18&&i+j<pairs.size();j++){
                 Pair p=pairs.get(i+j);
-                line(c,new String[]{label(p.from),label(p.to),""+p.count,""+p.active,""+p.returns,""+p.audio},pos,182+27*j,j);
+                line(c,voice?new String[]{label(p.from),label(p.to),""+p.count,""+p.active,""+p.returns,""+p.audio}
+                    :new String[]{label(p.from),label(p.to),""+p.count,""+p.returns},pos,182+27*j,j);
             }
             c.drawText("Retours rapides    A → B → A en 10 s maximum, comptés sur la transition de retour.",36,700,small);
-            c.drawText("Avec coupure    nombre de transitions proches d’une interruption signalée par WebRTC.",36,718,small);
-            c.drawText("Les identifiants ECI et les niveaux avant et après figurent dans les fichiers CSV.",36,736,small);
+            if(voice)c.drawText("Avec coupure    nombre de transitions proches d’une interruption signalée par WebRTC.",36,718,small);
+            c.drawText("Les identifiants ECI et les niveaux avant et après figurent dans les fichiers CSV.",36,voice?736:718,small);
             doc.finishPage();
         }
         List<Leg> legs=new ArrayList<>(w.calls.values());

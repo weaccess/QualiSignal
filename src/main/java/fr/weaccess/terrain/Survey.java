@@ -69,9 +69,17 @@ final class Survey {
         if(LocalScore.jobs.get()!=0){return;}
         a.finishScore(directory());
         pending=null;
-        event("P"+a.number+" · "+a.key+" · "+a.state+(a.metrics.echo?" · "+a.metrics.notes():" · MOS desc. "+val(a.desc(),"")));
+        voiceEvent("P"+a.number+" · "+a.key+" · "+a.state+(a.metrics.echo?" · "+a.metrics.notes():" · MOS desc. "+val(a.desc(),"")));
     }
     final ArrayList<String> events=new ArrayList<>();
+    private final BitSet voiceEvents=new BitSet();
+    private boolean voiceAttempt;
+    // A test may fail before the first sample, even without reaching the media stage.
+    void voiceStarted(){if(running())voiceAttempt=true;}
+    boolean hasVoice(){
+        return voiceAttempt||!sites.isEmpty()||!walk.calls.isEmpty()||walk.activeChanges>0||!walk.sounds.isEmpty()
+            ||Double.isFinite(lastScore)||!lastCodec.isEmpty()||!maxLost.isEmpty()||!maxConcealed.isEmpty();
+    }
     final ArrayDeque<Integer> graph=new ArrayDeque<>();
     String name="",base="",lastKey="",lastPci="",lastRoute="",lastData="",when="",error="",lastRaw="";
     File file;
@@ -80,6 +88,7 @@ final class Survey {
     private static int openWriters;
     static boolean recording(){return openWriters>0;}
     int rows,changes,markers,fresh;
+    private int voiceMarkers;
     SignalLevels levels;
     // Keep distinct sample counts so a threshold change also applies to the start of the run.
     private final Map<Integer,Integer> powers=new HashMap<>();
@@ -105,13 +114,30 @@ final class Survey {
         writer.write("\ufeffutc;t_ms;type;parcours;evenement;route;sim_data;plmn;tac;eci;pci;earfcn;bande;rsrp_dbm;rsrq_db;rssnr_android_db;age_radio_ms;voisins;appel;media;codec;mos_ale_moyen_appel;qualite_ale;rtt_ale_moy_ms;buffer_ale_moy_ms;rtt_rtcp_ms;jitter_rtp_ms;rx_cumul;perdus_cumul;rejetes_cumul;perte_intervalle_pct;echantillons_cumul;masques_cumul;masquage_intervalle_pct;interruptions_cumul;duree_interruptions_cumul_ms;age_stats_ms;x_plan_pct;y_plan_pct;terminal;android;latitude;longitude;precision_m;age_position_ms;numero_releve_ale;essai;role;temps_audio_ms;rssi_dbm;cqi;timing_advance\n");
         start=Voice.now();event("Début · "+name);
     }
-    void event(String msg){
+    void event(String msg){event(msg,false);}
+    void voiceEvent(String msg){event(msg,true);}
+    void flag(String message,boolean voice){
+        if(!running())return;
+        markers++;
+        if(voice)voiceMarkers++;
+        event("Signalé · "+message,voice);
+    }
+    private void event(String msg,boolean voice){
         String line=now()+"   "+msg;
         logs.add(0,line);if(logs.size()>80)logs.remove(logs.size()-1);
         if(running()){
-            if(events.size()<2000)events.add(line);
+            if(events.size()<2000){
+                voiceEvents.set(events.size(),voice);
+                events.add(line);
+            }
             save("EVT",safe(msg),"","");
         }
+    }
+    List<String> reportEvents(){
+        if(hasVoice()||voiceEvents.isEmpty())return events;
+        List<String> journal=new ArrayList<>();
+        for(int i=0;i<events.size();i++)if(!voiceEvents.get(i))journal.add(events.get(i));
+        return journal;
     }
     void finish(){if(!running())return;elapsed=Voice.now()-start;event("Fin de session");close();}
     void close(){
@@ -136,13 +162,11 @@ final class Survey {
         point.state="Repère radio";point.manual=true;
         SitePoint.Reading cell=r.reading();
         if(cell.valid(time))point.setSpot(cell);
-        if(!walk.enabled){
-            for(SitePoint.Reading neighbor:r.cells){
-                if(neighbor.valid(time))point.nearby.computeIfAbsent(neighbor.freq+"/"+neighbor.pci,
-                    key->new SitePoint.Cell(neighbor)).add(neighbor);
-            }
-            radioPoints.add(point);
+        for(SitePoint.Reading neighbor:r.cells){
+            if(neighbor.valid(time))point.nearby.computeIfAbsent(neighbor.freq+"/"+neighbor.pci,
+                key->new SitePoint.Cell(neighbor)).add(neighbor);
         }
+        if(!walk.enabled)radioPoints.add(point);
         points.add(point.pin);
         String msg="Repère "+points.size()+" · PCI "+r.pci;
         String line=now()+"   "+msg;
@@ -156,6 +180,7 @@ final class Survey {
         int strength=valid?Integer.parseInt(r.rsrp):0;
         graph.add(strength);if(graph.size()>120)graph.removeFirst();
         if(!running())return;
+        if(v.attempt||v.active||v.trial.engaged)voiceStarted();
         neighborPeak.observe(r,Voice.now());
         long age=v.lastRaw==0?-1:Voice.now()-v.lastRaw;
         boolean raw=v.active&&age>=0&&age<2500;
@@ -205,17 +230,22 @@ final class Survey {
         powers.merge(strength,1,Integer::sum);
     }
     String coverageLabel(){return "RSRP ≥ "+levels.rsrp.yellow+" dBm";}
+    int[] signalBands(){
+        int[] counts=new int[4];
+        SignalLevels.Scale levels=this.levels.rsrp;
+        for(var e:powers.entrySet()){
+            int p=e.getKey();
+            counts[p>=levels.green?0:p>=levels.yellow?1:p>=levels.orange?2:3]+=e.getValue();
+        }
+        return counts;
+    }
     String coverage(){
         if(fresh==0)return "—";
         int good=0;
         for(var e:powers.entrySet())if(e.getKey()>=levels.rsrp.yellow)good+=e.getValue();
         return Voice.num(100d*good/fresh,1)+" %";
     }
-    String[][] results(){return new String[][]{
-        {"Durée de la session",now()},{"Relevés LTE distincts et récents",""+fresh},{"RSRP moyen",fresh==0?"—":Voice.num(sum/fresh,1)+" dBm"},
-        {"RSRP minimal",fresh==0?"—":worst+" dBm"},{"Relevés avec "+coverageLabel(),coverage()},{"Changements de cellule observés",""+changes},
-        {"Défauts signalés par le technicien",""+markers},{"Dernier codec observé",val(lastCodec,"")},{"Dernier MOS moyen ALE (appel)",val(Voice.num(lastScore,2),"")},
-        {"Pertes RX maximales par intervalle",val(maxLost," %")},{"Audio masqué maximal par intervalle",val(maxConcealed," %")},{"Repères sur plan",""+points.size()}};}
+    int reportMarkers(){return hasVoice()?markers:markers-voiceMarkers;}
     static Paint paint(int color,int size,boolean bold){
         Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setTextSize(size);p.setColor(color);if(bold)p.setTypeface(Typeface.DEFAULT_BOLD);return p;
     }
@@ -228,61 +258,21 @@ final class Survey {
         net.export(tables);walk.export(tables);
         LocalScore.snapshot(this,tables);
         PlanReport report=new PlanReport(this,plan);
-        int pages=1+report.pages()+WalkReport.pages(walk)+(events.size()+26)/27;
+        List<String> journal=reportEvents();
+        int pages=1+report.pages()+WalkReport.pages(this)+(journal.size()+26)/27;
         try(OutputStream stream=new FileOutputStream(temp);
             RasterPdf doc=new RasterPdf(stream,pages,report.mapNames(),tables.getName())){
-            Canvas summary=doc.page();
-            PlanReport.frame(summary,this,"Synthèse de la session");
-            summary.drawText(Build.MANUFACTURER+" "+Build.MODEL+"    ·    Android "+Build.VERSION.RELEASE,36,117,PlanReport.small);
-            String[][] metrics=results();
-            for(int i=0;i<metrics.length;i++){
-                int x=36+(i%2)*265,y=132+(i/2)*56;
-                summary.drawRoundRect(x,y,x+258,y+49,5,5,paint(PlanReport.PALE,1,false));
-                summary.drawText(metrics[i][0],x+11,y+17,PlanReport.small);
-                summary.drawText(clip(PlanReport.heading,metrics[i][1],235),x+11,y+39,PlanReport.heading);
-            }
-            if(!net.continuous.isEmpty()){
-                String[] headers={"Ping de session","Moyenne (ms)","P95 (ms)","Pertes (%)","Reçus / émis"};
-                int[] columns={45,240,330,401,475};
-                summary.drawRect(36,478,559,502,paint(INK,1,false));
-                for(int i=0;i<headers.length;i++)summary.drawText(headers[i],columns[i],494,paint(PAPER,10,true));
-                int y=520;
-                for(BenchLog.Echo echo:net.continuous.values()){
-                    summary.drawText(clip(PlanReport.normal,echo.target,185),columns[0],y,PlanReport.normal);
-                    summary.drawText(BenchLog.num(echo.mean()),columns[1],y,PlanReport.normal);
-                    summary.drawText(BenchLog.num(echo.p95()),columns[2],y,PlanReport.normal);
-                    summary.drawText(BenchLog.num(echo.loss()),columns[3],y,PlanReport.normal);
-                    summary.drawText(echo.good.size()+" / "+echo.sent,columns[4],y,PlanReport.normal);
-                    y+=20;
-                }
-                summary.drawText("Le ping de session inclut les phases de débit.",36,584,PlanReport.small);
-            }
-            boolean peak=neighborPeak.gap>0;
-            if(peak)PlanReport.peak(summary,this,net.continuous.isEmpty()?478:595);
-            boolean compact=peak&&!net.continuous.isEmpty();
-            summary.drawText("Interprétation",36,compact?656:615,paint(INK,16,true));
-            String[] notes={"Le MOS ALE est une estimation réseau cumulée par appel. ViSQOL est calculé séparément.",
-                "Le signal est compté une fois par horodatage radio, avec une ancienneté maximale de 5 s.",
-                "Un changement de cellule doit être confirmé dans les traces réseau pour établir un handover.",
-                "Les maxima par intervalle utilisent les écarts entre compteurs WebRTC successifs.",
-                "Un tiret indique une valeur indisponible. Le CSV fournit les horodatages UTC et le détail.",
-                "Une position GPS peut être ancienne. Consulter son âge et sa précision dans le CSV."};
-            for(int n=0;n<notes.length;n++)summary.drawText(notes[n],36,compact?675+n*16:644+n*19,PlanReport.small);
-            if(walk.enabled){
-                String mobility="Marche    ·    "+walk.changes.size()+" transitions    ·    "+walk.activeChanges+
-                    " en appel    ·    "+walk.returns+" retours rapides    ·    "+walk.breaks+" ruptures de suivi";
-                summary.drawText(clip(PlanReport.tag,mobility,522),36,770,PlanReport.tag);
-            }
+            new ReportSummary(this,report).draw(doc.page());
             doc.finishPage();
 
             report.write(doc,tables);
             WalkReport.render(doc,this);
-            for(int start=0;start<events.size();start+=27){
+            for(int start=0;start<journal.size();start+=27){
                 Canvas c=doc.page();
                 PlanReport.frame(c,this,"Journal des événements");
                 Paint text=paint(INK,11,false);
-                for(int n=start;n<Math.min(start+27,events.size());n++)
-                    c.drawText(clip(text,events.get(n),519),36,133+(n-start)*23,text);
+                for(int n=start;n<Math.min(start+27,journal.size());n++)
+                    c.drawText(clip(text,journal.get(n),519),36,133+(n-start)*23,text);
                 if(events.size()==2000)c.drawText("Limité à 2 000 événements. Voir le CSV pour la suite.",36,765,PlanReport.small);
                 doc.finishPage();
             }

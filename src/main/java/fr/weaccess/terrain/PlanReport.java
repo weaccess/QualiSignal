@@ -38,9 +38,17 @@ final class PlanReport {
             this.manual=manual;
             cell=site==null?null:site.main();
         }
+        NeighborRow strongest(){
+            NeighborRow best=null;
+            for(NeighborRow row:neighborRows(this)){
+                if(Double.isFinite(row.gap)&&(best==null||row.gap>best.gap))best=row;
+            }
+            return best;
+        }
     }
 
     private final Survey survey;
+    final SignalProfile profile;
     private final Bitmap plan;
     final List<Card> cards=new ArrayList<>();
     final Map<Integer,Card> points=new TreeMap<>();
@@ -52,6 +60,7 @@ final class PlanReport {
 
     PlanReport(Survey survey,Bitmap plan){
         this.survey=survey;
+        profile=new SignalProfile(survey);
         this.plan=plan;
         mobilityMap=survey.walk.enabled&&plan!=null&&!survey.walk.marks.isEmpty();
         for(SitePoint site:survey.fixedPoints())points.put(site.number,new Card(site,site.manual));
@@ -81,7 +90,7 @@ final class PlanReport {
             }
         }
         for(ReportMap layer:ReportMap.values()){
-            if(layer==ReportMap.MOBILITY)continue;
+            if(layer==ReportMap.MOBILITY||(layer.layer>=0&&!survey.hasVoice()))continue;
             if(layer==ReportMap.ROUTE&&(!maps.isEmpty()||mobilityMap))continue;
             int[] colors=new int[count];
             float[] values=new float[count];
@@ -139,10 +148,17 @@ final class PlanReport {
     }
 
     void comparison(Canvas c,int offset,int top,int spacing){
-        int[] columns={56,101,151,204,258,309,361,413,469,529};
-        String[] labels={"Point","PCI","RSRP","RSRQ","RSSNR","MOS ↓","MOS ↑","ALE","TCP ↓","TCP ↑"};
+        boolean voice=!survey.sites.isEmpty();
+        int[] widths=voice?new int[]{38,64,32,41,40,41,33,33,25,43,35,49,49}
+            :new int[]{38,64,32,49,41,40,41,42,43,35,49,49};
+        String[] labels=voice?new String[]{"Point","Zone","PCI","RSRP","RSRQ","RSSNR","MOS ↓","MOS ↑","ALE","PCI vois.","Écart","TCP ↓","TCP ↑"}
+            :new String[]{"Point","Zone","PCI","EARFCN","RSRP","RSRQ","RSSNR","Voisines","PCI vois.","Écart","TCP ↓","TCP ↑"};
         c.drawRect(36,top,559,top+22,paint(INK,1,false));
-        for(int j=0;j<labels.length;j++)center(c,labels[j],columns[j],top+14,paint(PAPER,9,true));
+        int left=36;
+        for(int j=0;j<labels.length;j++){
+            center(c,labels[j],left+widths[j]/2f,top+14,paint(PAPER,8,true));
+            left+=widths[j];
+        }
         int limit=Math.min(points.size()-offset,TABLE_ROWS);
         for(int i=0;i<limit;i++){
             Card card=cards.get(offset+i);
@@ -151,12 +167,35 @@ final class PlanReport {
             Run r=card.run;
             int rowTop=top+22+spacing*i;
             int y=rowTop+spacing/2+3;
-            if(i%2==0)c.drawRect(36,rowTop,559,rowTop+spacing,paint(PALE,1,false));
-            String[] values={"P"+a.number,m==null?"":m.first.pci,m==null?"":m.p(),m==null?"":m.q(),
-                m==null?"":m.s(),a.desc(),a.mont(),a.ale,r==null?"":r.mb(0),r==null?"":r.mb(1)};
-            for(int j=0;j<values.length;j++)center(c,show(values[j]),columns[j],y,j==0?tag:normal);
+            SignalProfile.Zone zone=profile.zone(a.number);
+            String range=zone==null?"":zone.label();
+            if(zone!=null){
+                int color=survey.levels.rsrp.color(profile.power(a.number));
+                c.drawRect(36,rowTop,559,rowTop+spacing,paint(color==SignalLevels.RED?0xfffcebed:0xfffff3e8,1,false));
+                c.drawRect(36,rowTop,39,rowTop+spacing,paint(color,1,false));
+            }else if(i%2==0)c.drawRect(36,rowTop,559,rowTop+spacing,paint(PALE,1,false));
+            String pci=m==null?"":m.first.pci,p=m==null?"":m.p(),q=m==null?"":m.q(),snr=m==null?"":m.s();
+            String down=r==null?"":r.mb(0),up=r==null?"":r.mb(1);
+            NeighborRow neighbor=card.strongest();
+            String other=neighbor==null?"":neighbor.cell.first.pci;
+            String gap=neighbor==null?"":NeighborSignal.label(neighbor.gap);
+            String[] values=voice?new String[]{"P"+a.number,range,pci,p,q,snr,a.desc(),a.mont(),a.ale,other,gap,down,up}
+                :new String[]{"P"+a.number,range,pci,m==null?"":m.first.freq,p,q,snr,""+a.nearby.size(),other,gap,down,up};
+            left=36;
+            for(int j=0;j<values.length;j++){
+                Paint style=j==0||j==1&&zone!=null?tag:normal;
+                if(j==values.length-3&&neighbor!=null&&NeighborSignal.highlighted(neighbor.gap)){
+                    c.drawRect(left,rowTop+1,left+widths[j],rowTop+spacing-1,paint(NeighborSignal.HIGHLIGHT,1,false));
+                    style=paint(NeighborSignal.INK,10,true);
+                }
+                String value=j==1?range:show(values[j]);
+                if(style.measureText(value)>widths[j]-2)style=paint(style.getColor(),8,false);
+                center(c,clip(style,value,widths[j]-2),left+widths[j]/2f,y,style);
+                left+=widths[j];
+            }
         }
-        c.drawText("RSRP en dBm   ·   RSRQ et RSSNR en dB   ·   Débits TCP reçus en Mbit/s   ·   ALE = MOS réseau estimé",36,752,sub);
+        c.drawText("RSRP en dBm   ·   RSRQ, RSSNR et écart en dB   ·   TCP reçu en Mbit/s"+(voice?"   ·   ALE = MOS réseau estimé":""),36,747,sub);
+        c.drawText("Zone sous "+profile.threshold+" dBm   ·   Écart entre la meilleure voisine et la cellule de service, surligné dès +"+NeighborSignal.HIGHLIGHT_DB+" dB.",36,759,sub);
     }
 
     static void row(Canvas c,int x,int y,int[] ends,Paint style,String... values){
@@ -342,7 +381,7 @@ final class PlanReport {
                 }finally{heat.recycle();}
             }
         }
-        if(survey.walk.enabled)WalkReport.overview(doc,survey,plan);
+        if(survey.walk.enabled)WalkReport.overview(doc,survey,plan,profile);
         for(int page=0;page<comparisonPages();page++){
             Canvas c=doc.page();
             frame(c,survey,"Comparatif des points");

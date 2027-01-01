@@ -2,6 +2,17 @@
 
 Application Android de mesure de la qualité vocale sur Rainbow et de la mobilité LTE. Depuis la V2.8.0, l’icône porte le nom **QualiSignal**. Le paquet Android reste `fr.weaccess.terrain`. Installer la version signée par-dessus la précédente pour conserver les sessions et le coffre local.
 
+## V2.12.0 · Diagnostic radio et zones à contrôler
+
+La première page des nouveaux PDF affiche la couverture, le RSRP moyen et le profil des points dans l’ordre du parcours. Les indicateurs réseau reprennent les débits TCP moyens par sens et les résultats de ping disponibles. La couverture est calculée sur les relevés LTE valides de toute la session. Le graphique utilise les valeurs des repères, comme la carte. Sans repère exploitable, la synthèse présente la répartition des relevés disponibles.
+
+Une **zone à contrôler** regroupe les points consécutifs dont le RSRP est strictement inférieur au seuil jaune configuré (−105 dBm par défaut). Un point isolé suffit. Un point sans mesure ou dont le RSRP atteint le seuil interrompt la zone. Le classement commence par le RSRP le plus faible. Les mesures de la voisine et du réseau sont celles du point le plus faible de chaque zone.
+
+- Une ou deux zones sont présentées sous forme de fiches. À partir de trois zones, un tableau reprend les cinq plus faibles au maximum.
+- Le comparatif des points fixes identifie toutes les zones, y compris celles qui se poursuivent sur la page suivante. Le surlignage des voisines commence à +5 dB, indépendamment du seuil de couverture.
+- En marche, au-delà de cinq zones, le bilan de mobilité affiche un index compact des zones. Les repères et les valeurs RSRP restent disponibles dans `marche.csv`.
+- Les rubriques voix apparaissent uniquement quand la session comporte un essai voix. Le PDF contenu dans le ZIP suit les mêmes règles et le format des CSV reste inchangé.
+
 ## V2.11.0 · Comparaison des cellules voisines
 
 Dans **Radio**, la colonne **Écart** indique le RSRP de chaque voisine moins celui de la cellule de service. Dans l’application et le PDF, le surlignage jaune commence à **+5 dB inclus**. Pour une servante à −103 dBm, une voisine à −98 dBm est surlignée (+5 dB). À −99 dBm, l’écart de +4 dB reste visible sans surlignage. Les pastilles conservent les couleurs des seuils radio.
@@ -72,18 +83,18 @@ Le workflow [QualiSignal Android](https://github.com/weaccess/QualiSignal/action
 
 Pour contrôler la signature sans publier, sélectionner **Actions → QualiSignal Android → Run workflow → main**. Une machine distincte signe l’APK sans récupérer ni exécuter le code du dépôt. Le contrôle vérifie le certificat de la V2.6.0 et l’alignement de l’APK. L’artefact signed-… conserve l’APK et son empreinte pendant un jour. Cet essai ne crée ni tag ni release.
 
-Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.11.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
+Pour publier une version, attendre le succès des contrôles sur `main` et pousser un nouveau tag stable au format `vX.Y.Z`. Exemple pour la V2.12.0 depuis une copie à jour du dépôt avec un répertoire de travail propre.
 
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v2.11.0 -m "QualiSignal 2.11.0"
-git push origin refs/tags/v2.11.0
+git tag -a v2.12.0 -m "QualiSignal 2.12.0"
+git push origin refs/tags/v2.12.0
 ```
 
 Le commit doit appartenir à `main`. Le workflow vérifie le numéro, exécute les tests, compile, signe, vérifie le certificat puis crée une nouvelle release avec l’APK, son fichier SHA-256 et les notes de version. Une release existante est conservée. Le tag doit être créé par un utilisateur autorisé, sans utiliser le jeton automatique d’un autre workflow.
 
-Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.11.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
+Le tag détermine le numéro affiché et le code Android. Chaque composant accepte de 0 à 999 sans zéro initial. Le code est calculé par `X × 1 000 000 + Y × 1 000 + Z` pour les versions postérieures à 2.6.0. La version historique 2.6.0 conserve le code 9. Pour reproduire la compilation localement, exécuter `gradle -PqualisignalVersion=2.12.0 testDebugUnitTest lintDebug lintRelease assembleRelease` en remplaçant le numéro par celui du tag souhaité.
 
 La signature nécessite les deux secrets d’environnement `ANDROID_KEYSTORE_B64` et `ANDROID_KEYSTORE_PASSWORD` dans `android-signing`. Réserver cet environnement à la branche `main` et aux tags `v*.*.*`. Les modifications du workflow et les droits de création de tags doivent rester sous le contrôle des mainteneurs de confiance. Ne jamais déposer de clé privée, de mot de passe ou d’identifiants Rainbow dans Git. Conserver une sauvegarde indépendante du fichier de signature et de son mot de passe.
 
@@ -103,6 +114,8 @@ Cette version de test Android 10 ou ultérieur suit les changements de cellule p
 7. Consulter **Chronologie**, **Matrice**, **Voisines fortes** et **Notes par appel**. **Arrêter la série** coupe la voix et permet de continuer le parcours radio. **Arrêter** termine la mesure et génère le PDF. Attendre la fin des calculs et des retours avant d’exporter dans **Journal**. En cas de retour manquant, importer le ZIP de la station. Exporter avant de changer de mode, de plan ou de session. Le ZIP contient de l’audio et des informations réseau sensibles.
 
 ## Interpréter le rapport
+
+Sans essai voix, le PDF et sa copie dans le ZIP présentent uniquement les mesures radio et réseau. Le comparatif des points indique alors l’EARFCN et le nombre de voisines. Les pages de marche et le journal suivent la même règle. Se connecter à Rainbow ou armer une série ne suffit pas à afficher les rubriques voix. Un essai lancé reste visible même sans décroché ou sans score. Les fichiers CSV conservent leurs colonnes.
 
 - Les ronds numérotés indiquent les appuis. Les carrés T1, T2… correspondent aux transitions, en bleu par défaut, orange pour un retour rapide et rouge pour une interruption WebRTC proche. Le rouge est prioritaire. Les détails restent dans la chronologie même si deux carrés se superposent.
 - La position est interpolée dans le temps sur le segment entre deux repères espacés de 60 s au plus. Une transition sans encadrement reste dans les tableaux. L’estimation suppose une vitesse constante sur chaque segment.

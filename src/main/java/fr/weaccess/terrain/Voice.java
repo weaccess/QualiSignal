@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 final class Voice {
     private final Handler h=new Handler(Looper.getMainLooper());
     final Consumer<String> event;
+    private final Runnable onTestStarted;
     private static RainbowSdk sdk;
     private static Environment current=Environment.SANDBOX;
     private boolean waiting,needMfa;
@@ -102,6 +103,7 @@ final class Voice {
     }
     void prepare(String id){
         trial.engaged=true;trial.dialed++;trial.key=id;trial.sid="";
+        onTestStarted.run();
         if(automatic)relay.begin(root,id,trial.peer,pairedJid,trial.station,trial.code,now());
         TestAudio.arm(new TestAudio(root,id,!trial.station,trial.reference));
         event.accept("Essai "+trial.dialed+" · "+id+" · "+(trial.station?"station":"terrain"));
@@ -138,6 +140,7 @@ final class Voice {
             TestAudio audio=new TestAudio(root,key,true,trial.reference,true);
             reset();path="Écho ALE";state="Connexion à l’écho";dialAt=now();
             trial.engaged=true;trial.dialed++;trial.key=key;trial.sid="";
+            onTestStarted.run();
             attempt=true;planned=trial.limit;clock(dialAt,trial.limit);
             echoRun=run;
             TestAudio.arm(audio);
@@ -240,7 +243,10 @@ final class Voice {
         try{sdk.webRTC().takeCall(c,false,false);event.accept("Décroché automatique autorisé · "+trial.key);}
         catch(Exception e){stopLeg("Erreur au décroché");}
     }
-    Voice(Consumer<String> event){this.event=event;relay=new ScoreRelay(event);}
+    Voice(Consumer<String> event){this(event,()->{});}
+    Voice(Consumer<String> event,Runnable onTestStarted){
+        this.event=event;this.onTestStarted=onTestStarted;relay=new ScoreRelay(event);
+    }
     void login(Context ctx,String id,String secret,String email,String password){
         try {
             if(busy()){event.accept("Connexion déjà active ou en cours");return;}
@@ -304,6 +310,7 @@ final class Voice {
                 if(!target.matches("[0-9]{3,10}")||target.matches("112|911|999|114|115|119|191|196|197")){event.accept("Indiquer uniquement un poste de test interne");return;}
                 if(!sdk.routing().isNomadicActivatedOnMyMobile()&&!(sdk.user().getConnectedUser() instanceof com.ale.rainbowsdk.contacts.model.Contact c&&c.hasRemoteExtension())){event.accept("PBX non configuré · activer le routage VoIP dans Rainbow");return;}
                 PhoneNumber n=new PhoneNumber(target,PhoneNumber.PhoneNumberType.WORK);
+                onTestStarted.run();
                 sdk.telephony().makeCall(n,null,null);
             }else{
                 var contact=sdk.contacts().getContactFromEmail(target);
